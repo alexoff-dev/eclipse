@@ -6,7 +6,7 @@ A solar eclipse guide for photographers, as a web app for iPhone. It knows the e
 | --- | --- |
 | Live | The Sun as it looks now, a large **Filter ON / Filter OFF** sign with a countdown, the shutter speed to use now and the next change, the next phase, voice guidance, and Practice |
 | Plan | Every phase with time, Sun height and direction; times for evenly spaced partial photos; cloud forecast in the last 15 days; calendar export |
-| Camera | One filter, aperture and ISO for the whole eclipse (standard: ND 100000, f/8, ISO 100), and the shutter speed for every subject; size of the Sun in the frame; checklist |
+| Camera | One filter, aperture and ISO for the whole eclipse (standard: ND 100000, f/8, ISO 200, chosen so no tracking mount is needed), and the shutter speed for every subject; size of the Sun in the frame; checklist |
 | Place | GPS, town search, tap on the map with the path of totality drawn, or typed coordinates; saved places |
 | Settings | When the filter comes off and goes on, the spoken counts, voice cues, your own reminders, fine tuning, phone clock check |
 

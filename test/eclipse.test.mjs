@@ -1,7 +1,7 @@
 import assert from 'assert';
 import E from '../data/eclipses.js';
 import { local, sky } from '../engine.js';
-import { DEFAULTS, VOICE, stages, stageAt, clipsOf, PAUSE, cues, bare, filterAt, frames, events, eyesFree, exposure, calendar, adjust } from '../plan.js';
+import { DEFAULTS, VOICE, stages, stageAt, framing, driftLimit, clipsOf, PAUSE, cues, bare, filterAt, frames, events, eyesFree, exposure, calendar, adjust } from '../plan.js';
 import fs from 'fs';
 const get = (id) => E.find((e) => e.id === id), utc = (d, s) => Date.parse(`${d}T${s}Z`);
 const near = (a, b, s, m) => assert(Math.abs(a - b) <= s * 1000, `${m}: ${(a - b) / 1000} s off`);
@@ -71,11 +71,15 @@ for (const p of [CHE, { lat: 25.6989, lon: 32.6421 }, { lat: edge[0] - 0.05, lon
   const w = bare(L, set); assert.notEqual(stageAt(st, w.from).id, 'partial'); assert.notEqual(stageAt(st, w.to).id, 'partial');
   for (const t of frames(L, set)) assert.equal(stageAt(st, t).id, 'partial');
 }
-assert.deepEqual(stages(C, DEFAULTS).map((x) => x.shutter), ['1/400', '1/6400', '1/800', '1/200', '1/50', '1/13', '1/3', '1/6400', '1/400'].filter(Boolean));
+assert.deepEqual(stages(C, DEFAULTS).map((x) => x.shutter), ['1/800', '1/8000', '1/1600', '1/400', '1/25', '1/6', '1/3', '1/8000', '1/800']);
+for (const focal of [200, 400, 600, 1200]) for (const x of stages(C, { ...DEFAULTS, focal })) if (x.id.startsWith('c') && x.id !== 'chromo') assert(exposure(x.id, DEFAULTS).t <= driftLimit(focal), 'fits a fixed tripod');
+const a0 = framing(C, C.max), a1 = framing(C, C.c2 - 90e3), a2 = framing(C, C.c3); assert(Math.hypot(a0.x, a0.y) < 1e-6); assert(a1.x < 0 && a1.y < 0, 'morning Sun in Morocco moves up and right');
+near(Math.hypot(a1.x, a1.y) * 1000, (C.max - C.c2 + 90e3) / 240e3 * Math.cos(17.7 * Math.PI / 180) * 1000, 0.02, 'drift 15 degrees an hour');
+assert(Math.abs(a1.x) < 2.2 && Math.abs(a1.y) < 1.4 && Math.abs(a2.y) < 1.4, 'stays inside a 400 mm frame');
 assert.equal(stages(local(near2, { lat: 42.7, lon: 23.3 }), DEFAULTS).length, 1);
 
 import { suggestIso } from '../plan.js';
-assert.equal(suggestIso(DEFAULTS, true), 100); assert.equal(suggestIso({ ...DEFAULTS, nd: 6 }, false), 200); assert.equal(suggestIso({ ...DEFAULTS, focal: 2000, f: 11 }, true), 200);
+assert.equal(suggestIso(DEFAULTS, true), 200); assert.equal(suggestIso(DEFAULTS, false), 100); assert.equal(suggestIso({ ...DEFAULTS, track: true }, true), 100);
 
 // NASA TP-2004-212762 formula: f/8, ISO 100
 const s = { ...DEFAULTS, iso: 100, f: 8 };

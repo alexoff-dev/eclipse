@@ -2,7 +2,7 @@
 import ECLIPSES from './data/eclipses.js';
 import tzlookup from './lib/tz.js';
 import { local, sky, observer, km, bearing } from './engine.js';
-import { DEFAULTS, adjust, bare, filterAt, phaseAt, eyesFree, events, frames, stages, stageAt, cues, exposure, APERTURES, ISOS, suggestIso, SUBJECTS, driftLimit, discSize, dimming, calendar } from './plan.js';
+import { DEFAULTS, adjust, bare, filterAt, phaseAt, eyesFree, events, frames, stages, stageAt, cues, exposure, APERTURES, ISOS, suggestIso, framing, SUBJECTS, driftLimit, discSize, dimming, calendar } from './plan.js';
 import { Player, awake, keepAwake } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -20,7 +20,8 @@ const S = {
   tab: 'live', guiding: false, practice: null, L: null, plan: [], cues: [],
 };
 // Once: the first version assumed a 600 mm lens.
-if (!store.get('lens400', false)) { if (S.set.focal === 600) S.set.focal = 400; store.set('lens400', true); store.set('settings', S.set); }
+if (!store.get('lens400', false)) { if (S.set.focal === 600) S.set.focal = 400; store.set('lens400', true); }
+if (!store.get('noTracking', false)) { if (S.set.iso === 100) S.set.iso = 200; store.set('noTracking', true); store.set('settings', S.set); }
 const upcoming = () => ECLIPSES.filter((e) => e.ms + 4 * 3600e3 > Date.now());
 const eclipse = () => ECLIPSES.find((e) => e.id === S.id);
 if (!eclipse() || eclipse().ms + 12 * 3600e3 < Date.now()) S.id = (upcoming().find((e) => local(e, S.place).kind === 'total') || upcoming()[0] || ECLIPSES.at(-1)).id;
@@ -105,6 +106,7 @@ function liveShell() {
       <div class="knobs"><label>Filter<select id="k-nd" data-live="nd">${NDS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label>
       <label>Aperture<select id="k-f" data-live="f">${APERTURES.map((v) => `<option value="${v}">f/${v}</option>`).join('')}</select></label>
       <label>ISO<select id="k-iso" data-live="iso">${ISOS.map((v) => `<option value="${v}">${v}</option>`).join('')}</select></label></div><div id="cam-i"></div></div>
+    <div id="frame"></div>
     <p class="eyes" id="l-eyes"></p>
     <div class="next"><div id="l-next"></div><b id="l-count"></b></div>
     <div class="facts" id="l-facts"></div>
@@ -120,7 +122,7 @@ function live() {
   const box = $('filter'), [big, side] = box.children;
   $('l-guide').hidden = $('l-prac').hidden = L.kind === 'none';
   if (L.kind === 'none') {
-    put('l-sun', ''); put('l-cap', ''); box.hidden = true; put('l-eyes', ''); $('cam').hidden = true; put('l-count', ''); put('l-facts', ''); put('l-list', ''); put('l-hint', ''); put('l-warn', ''); $('l-h').hidden = true;
+    put('l-sun', ''); put('l-cap', ''); box.hidden = true; put('l-eyes', ''); $('cam').hidden = true; put('frame', ''); put('l-count', ''); put('l-facts', ''); put('l-list', ''); put('l-hint', ''); put('l-warn', ''); $('l-h').hidden = true;
     put('l-next', L.below ? 'This eclipse happens while the Sun is below the horizon here. Choose another place or eclipse.' : 'This eclipse does not reach this place. Choose another place or eclipse.');
     return;
   }
@@ -134,6 +136,7 @@ function live() {
   put(big, f.on ? 'Filter ON' : 'Filter OFF');
   put(side, f.next ? `${f.on ? 'Take off in' : 'Put back in'}<i>${f.next - t < soon ? Math.ceil((f.next - t) / 1000) : left(f.next - t)}</i>` : ph === 'after' ? 'Eclipse over' : w ? 'Until the end' : 'All the time');
   $('cam').hidden = ph === 'after'; if (ph !== 'after') camStrip(t);
+  put('frame', full && !S.set.track && t > L.c2 - 15 * 60e3 && t < L.c2 + 5e3 ? frameHelp(t) : '');
   const free = eyesFree(L, t);
   put('l-eyes', ph === 'after' ? '' : free ? 'Eyes: you can look without glasses' : 'Eyes: eclipse glasses on');
 
@@ -152,6 +155,14 @@ function live() {
   put('l-guide', broken ? 'Turn sound back on' : on ? 'Stop voice guidance' : 'Start voice guidance');
   put('l-hint', on ? (far ? 'Guidance is ready. Leave the app open in front, on the day.' : 'Keep this app open in front. Do not lock the phone or switch to another app.') : far ? 'On the day, start guidance before first contact. Try Practice first.' : 'Start it now to hear every step. The voice works with the silent switch on.');
   put('l-list', S.plan.filter((e) => e.t > t).slice(0, 5).map(li(t)).join(''));
+}
+// A picture of the camera's frame, to scale, with the Sun where it should be now.
+function frameHelp(t) {
+  const s = S.set, tall = s.sensor === 36 ? 24 : s.sensor === 23.5 ? 15.6 : 13, mm = s.focal * Math.PI / 180, p = framing(S.L, t), r = discSize(s.focal) / 2, x = s.sensor / 2 + p.x * mm, y = tall / 2 - p.y * mm, n = (v) => v.toFixed(2);
+  if (x < r || y < r || x > s.sensor - r || y > tall - r) return '<p class="soft">Framing for totality: too early. The Sun still has to move closer.</p>';
+  const w = (v) => `${(Math.abs(v) / 0.526).toFixed(1)}`;
+  return `<div class="framing"><svg viewBox="0 0 ${s.sensor} ${tall}" role="img" aria-label="Camera frame"><rect width="${s.sensor}" height="${tall}" fill="#000"/><path d="M${s.sensor / 2 - 2} ${tall / 2}h4M${s.sensor / 2} ${tall / 2 - 2}v4" stroke="#fff" stroke-width=".25"/><line x1="${n(x)}" y1="${n(y)}" x2="${s.sensor / 2}" y2="${tall / 2}" stroke="#fff" stroke-width=".2" stroke-dasharray=".6 .6"/><circle cx="${n(x)}" cy="${n(y)}" r="${n(r)}" fill="#ffe27a"/></svg>
+    <p><b>Frame it like this now</b><br>${w(p.x)} Sun widths ${p.x < 0 ? 'left' : 'right'}, ${w(p.y)} ${p.y < 0 ? 'below' : 'above'} the middle. It drifts to the middle by itself.</p></div>`;
 }
 const NDS = [[5, 'ND 100000'], [6, 'ND 1000000'], [4, 'ND 10000'], [3.8, 'OD 3.8 film']];
 // Settings to have on the camera right now, and the next change.
@@ -223,11 +234,12 @@ function camera() {
     <p>Keep the same filter, aperture and ISO the whole time. Only the shutter speed changes.</p>
     <div class="fields"><label>Solar filter${sel('nd', NDS.map((x) => x[0]), (v) => NDS.find((x) => x[0] === v)[1])}</label><label>Aperture${sel('f', APERTURES, (v) => 'f/' + v)}</label><label>ISO${sel('iso', ISOS)}</label><label>Focal length, mm<input type="number" inputmode="numeric" min="10" max="5000" data-set="focal" value="${s.focal}"></label>
     <label>Sensor${sel('sensor', [36, 23.5, 17.3], (v) => ({ 36: 'Full frame (Z6 II)', 23.5: 'APS-C', 17.3: 'Micro 4/3' }[v]))}</label><label>Correction${sel('ev', [-2, -1, 0, 1, 2, 3, 4], (v) => (v > 0 ? `+${v} stops` : v === 0 ? 'None' : `${v} stops`))}</label></div>
-    ${total ? `<label class="row"><span>Tracking mount<small>Adds the long exposures for the outer corona</small></span><input type="checkbox" role="switch" data-toggle="track" ${s.track ? 'checked' : ''}></label>
+    ${total ? `<label class="row"><span>Tracking mount<small>Leave off for a fixed tripod. On adds long exposures for the outer corona</small></span><input type="checkbox" role="switch" data-toggle="track" ${s.track ? 'checked' : ''}></label>
     <div class="fields"><label>At the diamond ring, set the speed for<select data-text="contact">${[['beads', 'Baily’s beads (fast)'], ['chromo', 'Chromosphere'], ['diamond', 'Diamond ring glow (slow)']].map(([v, n]) => `<option value="${v}" ${s.contact === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>` : ''}
-    <table>${rows.map(([id, name, , tip]) => { const x = exposure(id, s), long = x.t > limit * 1.3 && !s.track; return `<tr><td>${name}<small>${id === 'partial' ? 'Filter on' : `Filter off${tip ? '. ' + tip : ''}`}</small></td><td>${x.label}${x.note ? `<small>${x.note}</small>` : long ? '<small>needs tracking</small>' : ''}</td></tr>`; }).join('')}</table>
+    <table>${rows.map(([id, name, , tip]) => { const x = exposure(id, s), long = x.t > limit && !s.track; return `<tr><td>${name}<small>${id === 'partial' ? 'Filter on' : `Filter off${tip ? '. ' + tip : ''}`}</small></td><td>${x.label}${x.note ? `<small>${x.note}</small>` : long ? '<small>needs tracking</small>' : ''}</td></tr>`; }).join('')}</table>
     <p class="soft">${dim > 0.4 ? `The Sun is only ${Math.round(alt)}° high, so clear air dims it by about ${dim.toFixed(1)} stops. Add that in Correction. ` : ''}Starting points from NASA’s exposure guide. Bracket around them, and test the partial exposure through your filter on any clear day.</p>
-    <p>At ${s.focal} mm the Sun is ${size.toFixed(1)} mm wide on the sensor, ${Math.round(size / short * 100)}% of the frame height.${size * 4 > short && total ? ' The outer corona will not fit in the frame.' : ''} Without a tracking mount, stay faster than 1/${Math.max(1, Math.round(1 / limit))} s.</p>
+    <p>At ${s.focal} mm the Sun is ${size.toFixed(1)} mm wide on the sensor, ${Math.round(size / short * 100)}% of the frame height.${size * 4 > short && total ? ' The outer corona will not fit in the frame.' : ''} On a fixed tripod, use ${limit >= 1 ? `${Math.floor(limit)} s` : `1/${Math.ceil(1 / limit)} s`} or faster.</p>
+    <p>${s.track ? '' : `<b>No tracking needed.</b> Every speed in the plan is short enough. The Sun still drifts through the frame, about its own width every 2 minutes, so centre it again before each partial photo. Before totality, Live shows where to place the Sun so it crosses the middle by itself.`}</p>
     <h2>Is my ND filter safe?</h2>
     <p><b>Use ND 100000.</b> It is also written as ND 5.0, OD 5 or 16.6 stops, and lets through 1/100,000 of the light. Solar film such as Baader AstroSolar OD 5.0 is just as strong.</p>
     <p><b>Too weak:</b> ordinary ND 8 to ND 1000, and stacking them. They can damage the camera and your eyes.</p>
@@ -235,7 +247,7 @@ function camera() {
     <p><b>For the lens, not for eyes.</b> Most ND 100000 photo filters are not certified for looking through. Use the camera’s screen or electronic viewfinder, and eclipse glasses marked ISO 12312-2 for your eyes.</p>
     <p><b>Magnetic is best,</b> because it has to come off in two seconds. For the NIKKOR Z 28-400mm (77 mm thread) with NiSi JetMag Pro: the 82 mm ND 100000 filter plus the 77 mm to 82 mm JetMag Pro ring. The ring stays on the lens and only the filter comes off. Practise on the tripod so the pull does not move the camera. The filter can get hot in the Sun.</p>
     <h2>Which ISO?</h2>
-    <p><b>ISO ${suggestIso(s, total)} the whole time</b>, for the lens above. Low ISO keeps the most detail between the bright inner and faint outer corona. Raise it to 200 or 400 when long exposures come out blurred without tracking, or through thin cloud. Never use Auto ISO.</p>
+    <p><b>ISO ${suggestIso(s, total)} the whole time</b>, for the lens above. It is high enough for sharp photos without tracking, and low enough to keep detail in the bright parts. Go one step higher only through thin cloud. Never use Auto ISO.</p>
     <h2>Nikon Z6 II with Z 28-400mm</h2>
     <p><b>Zoom to 400 mm and stay there.</b> f/8 is the widest aperture at 400 mm, so leave it at f/8. Tape the zoom and focus rings once the focus is set.</p>
     <p><b>Custom Setting d5, Shutter type: Auto</b> (or Mechanical). The electronic front-curtain option stops at 1/2000 s, too slow for Baily’s beads.</p>

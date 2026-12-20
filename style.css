@@ -81,6 +81,7 @@ input[type=checkbox]:checked::after { transform: translateX(21px); }
 .cam small { display: block; line-height: 1.3; }
 .cam.fresh { border-color: #fff; } .cam.fresh small:first-child { color: var(--ink); font-weight: 800; }
 .cam .new { background: #fff; color: #0c2a50; border-radius: 7px; padding: 0 8px; }
+.framing { display: flex; gap: 14px; align-items: center; margin: 8px 0; } .framing svg { flex: none; width: 46%; border: 1.5px solid #fff; border-radius: 3px; } .framing p { margin: 0; line-height: 1.3; }
 .changes td:first-child { width: 88px; padding-right: 10px; }
 body.dark .alarm { background: #2a0d0d; color: #f0b8b0; }
 .eyes { font-weight: 700; margin: 8px 2px; }

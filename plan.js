@@ -31,7 +31,7 @@ export const VOICE = {
   left30: 'Thirty seconds left.',
   left10: 'Ten seconds left.',
   c3_total: 'The Sun is back. Glasses on.',
-  on_in: 'Glasses on. Filter back, in',
+  on_in: 'Put your glasses on. Filter back, in',
   on: 'Filter on! Filter on!',
   on_check: 'Check the lens. The solar filter must be on.',
   a10: 'Ten minutes to the ring. Check focus, battery and memory card.',
@@ -46,6 +46,7 @@ export const VOICE = {
   now_off: 'Totality now. The filter can be off.',
   n10: 'Ten.', n9: 'Nine.', n8: 'Eight.', n7: 'Seven.', n6: 'Six.', n5: 'Five.', n4: 'Four.', n3: 'Three.', n2: 'Two.', n1: 'One.',
   // Camera settings are put together from these: name, then whatever has to change.
+  frame: 'Frame the Sun now, as the screen shows.',
   k_partial: 'Camera, for the partial phases.', k_contact: 'Camera, for the diamond ring.',
   k_prom: 'Camera, for prominences.', k_inner: 'Camera, for the inner corona.', k_mid: 'Camera, for the middle corona.', k_outer: 'Camera, for the outer corona.',
   set_s: 'Shutter speed,', set_f: 'Aperture,', set_i: 'I S O,',
@@ -57,7 +58,7 @@ export const VOICE = {
 export const DEFAULTS = {
   off: 15, on: 5, offCount: 5, onCount: 10, every: 5, photoCues: true, watchCues: true, beeps: true, volume: 100,
   camCues: true, track: false, contact: 'beads',
-  iso: 100, f: 8, nd: 5, ev: 0, focal: 400, sensor: 36, own: [],
+  iso: 200, f: 8, nd: 5, ev: 0, focal: 400, sensor: 36, own: [],
 };
 
 // Lunar limb or personal correction, seconds. Moves the contact and everything tied to it.
@@ -142,7 +143,7 @@ export function stages(L, set) {
   add(Math.max(w.from - 90 * S, lastPhoto + 4 * S), set.contact, set.contact === 'diamond' ? 'Diamond ring' : 'Diamond ring and beads', 'k_contact');
   const from = L.c2 + 4 * S, to = L.c3 - 28 * S, room = Math.floor((to - from) / (20 * S));
   if (room >= 1) {
-    const ok = CORONA.filter(([id]) => { const x = exposure(id, set); return !x.note && (set.track || x.t <= driftLimit(set.focal) * 1.3); });
+    const ok = CORONA.filter(([id]) => { const x = exposure(id, set); return !x.note && (set.track || x.t <= driftLimit(set.focal)); });
     const n = Math.min(room, ok.length, 5);
     for (let i = 0; i < n; i++) { const c = ok[n === 1 ? Math.floor(ok.length / 2) : Math.round(i * (ok.length - 1) / (n - 1))]; add(from + i * (to - from) / n, ...c); }
     if (n) add(to, set.contact, 'Second diamond ring', 'k_contact');
@@ -184,6 +185,7 @@ export function cues(L, set, lengths = {}, rate = 1) {
   } else say('max', L.max + 400, 8);
   say('c4_1', L.c4 - M, 4); say('c4', L.c4 + 400, 8);
   if (set.camCues) for (const s of stages(L, set)) if (s.changed.length) list.push({ id: 'cam', t: s.t, rank: 9, parts: spoken(s) });
+  if (w && !set.track) say('frame', stages(L, set)[1].t + 7.5 * S, 8);
   if (set.photoCues) for (const t of frames(L, set)) say('photo', t, 3);
   const marks = { c1: L.c1, c2: L.c2, max: L.max, c3: L.c3, c4: L.c4 };
   for (const o of set.own || []) if (marks[o.from]) list.push({ id: 'own', text: o.text, t: marks[o.from] + o.sec * S, rank: 3 });
@@ -217,16 +219,26 @@ export function exposure(id, set) {
   const { f, iso } = set;
   if (id === 'partial') q += (5 - set.nd) * Math.log2(10);
   const t = f ** 2 / (iso * 2 ** q) * 2 ** set.ev;
-  if (t < 1 / 9000) return { t, label: '1/8000', note: 'too bright' };
+  // Raw files forgive up to one stop of the beads' light
+  if (t < 1 / 9000) return { t, label: '1/8000', note: t < 1 / 16500 ? 'too bright' : '' };
   if (t > 34) return { t, label: '30 s', note: 'too dim' };
   return { t, label: THIRDS.reduce((a, b) => (Math.abs(Math.log(b[0] / t)) < Math.abs(Math.log(a[0] / t)) ? b : a))[1], note: '' };
 }
-// Lowest ISO that does the whole eclipse, so highlights keep the most detail: partial phases at 1/60 s
-// or faster, and in totality the middle corona sharp without tracking.
+// Lowest ISO that does the whole eclipse on a fixed tripod: partial phases at 1/60 s or faster and, in totality,
+// the corona one radius out with less than about a pixel of drift. Never so high that Baily's beads lose over a stop.
 export function suggestIso(set, total) {
-  return [100, 200, 400, 800].find((iso) => { const x = { ...set, iso, ev: 0 }; return exposure('partial', x).t <= 1 / 60 && (!total || set.track || exposure('c05', x).t <= driftLimit(set.focal) * 1.3); }) || 1600;
+  const sec = (id, iso) => exposure(id, { ...set, iso, ev: 0 }).t;
+  const fit = [100, 200, 400, 800, 1600].filter((iso) => !total || iso === 100 || sec('beads', iso) >= 1 / 16500);
+  return fit.find((iso) => sec('partial', iso) <= 1 / 60 && (!total || set.track || sec('c1', iso) <= driftLimit(set.focal) / 2)) || fit.at(-1);
 }
 export const driftLimit = (focal) => 0.012 * 206265 / 15 / focal;     // seconds until the Sun moves 12 microns on the sensor
+// Without tracking: where to put the Sun at time t so that it crosses the middle of the frame at maximum.
+// Degrees right of and above the centre, camera level.
+export function framing(L, t) {
+  const R = Math.PI / 180, a = sky(L.e, L.o, t), c = sky(L.e, L.o, L.max), d = (a.az - c.az) * R, h = a.alt * R, k = c.alt * R;
+  const z = Math.sin(k) * Math.sin(h) + Math.cos(k) * Math.cos(h) * Math.cos(d);
+  return { x: Math.cos(h) * Math.sin(d) / z / R, y: (Math.cos(k) * Math.sin(h) - Math.sin(k) * Math.cos(h) * Math.cos(d)) / z / R };
+}
 export const discSize = (focal) => focal * 0.0093;                    // Sun's image, millimetres
 export function dimming(alt) {                                        // stops lost in clear air compared with the Sun overhead
   const h = Math.max(alt, 0.5), air = 1 / (Math.sin((h + 244 / (165 + 47 * h ** 1.1)) * Math.PI / 180));
