@@ -1,5 +1,5 @@
 // Newest version when online, saved copy when offline. Change CACHE whenever a file changes.
-const CACHE = 'eclipse-v5';
+const CACHE = 'eclipse-v6';
 const FILES = ['./', 'style.css', 'app.js', 'engine.js', 'plan.js', 'sound.js', 'data/eclipses.js', 'lib/leaflet.js', 'lib/leaflet.css', 'lib/tz.js', 'voice/voice.mp3', 'voice/voice.json', 'fonts/sofia-sans.woff2', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-180.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(

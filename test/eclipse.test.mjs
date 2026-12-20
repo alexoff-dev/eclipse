@@ -1,7 +1,7 @@
 import assert from 'assert';
 import E from '../data/eclipses.js';
 import { local, sky } from '../engine.js';
-import { DEFAULTS, VOICE, stages, stageAt, framing, driftLimit, clipsOf, PAUSE, cues, bare, filterAt, frames, events, eyesFree, exposure, calendar, adjust } from '../plan.js';
+import { DEFAULTS, VOICE, focusSteps, stages, stageAt, framing, driftLimit, clipsOf, PAUSE, cues, bare, filterAt, frames, events, eyesFree, exposure, calendar, adjust } from '../plan.js';
 import fs from 'fs';
 const get = (id) => E.find((e) => e.id === id), utc = (d, s) => Date.parse(`${d}T${s}Z`);
 const near = (a, b, s, m) => assert(Math.abs(a - b) <= s * 1000, `${m}: ${(a - b) / 1000} s off`);
@@ -80,6 +80,10 @@ assert.equal(stages(local(near2, { lat: 42.7, lon: 23.3 }), DEFAULTS).length, 1)
 
 import { suggestIso } from '../plan.js';
 assert.equal(suggestIso(DEFAULTS, true), 200); assert.equal(suggestIso(DEFAULTS, false), 100); assert.equal(suggestIso({ ...DEFAULTS, track: true }, true), 100);
+
+// Focus: last refocus well before the filter comes off, nothing between it and the filter going back on
+for (const off of [0, 15, 40]) { const w = bare(C, { ...DEFAULTS, off }), ids = cues(C, { ...DEFAULTS, off }, lengths); for (const s of focusSteps(C)) { assert(s.end < w.from || s.t > w.to + 60e3); if (s.clip) assert(ids.some((c) => c.id === s.clip && !c.mute), s.clip); } }
+assert.equal(focusSteps(local(near2, { lat: 42.7, lon: 23.3 })).length, 2);
 
 // NASA TP-2004-212762 formula: f/8, ISO 100
 const s = { ...DEFAULTS, iso: 100, f: 8 };

@@ -16,7 +16,10 @@ export const VOICE = {
   c1_keep: 'First contact. Keep the filter on for the whole eclipse.',
   half: 'Half of the Sun is covered.',
   t20: 'Twenty minutes to totality. Watch the light change, and feel the air cool.',
-  t10: 'Ten minutes to totality. Check focus, battery and memory card.',
+  t10: 'Ten minutes to totality. Check battery and memory card.',
+  focus_mid: 'Check the focus on the edge of the Sun.',
+  refocus: 'Focus now, on the edge of the Sun. After this, do not touch the focus.',
+  focus_after: 'Check the focus again, with the filter on.',
   t5: 'Five minutes to totality. Do not zoom or refocus.',
   t2: 'Two minutes to totality. Look for shadow bands on plain ground.',
   off60: 'Filter off in one minute.',
@@ -34,7 +37,7 @@ export const VOICE = {
   on_in: 'Put your glasses on. Filter back, in',
   on: 'Filter on! Filter on!',
   on_check: 'Check the lens. The solar filter must be on.',
-  a10: 'Ten minutes to the ring. Check focus, battery and memory card.',
+  a10: 'Ten minutes to the ring. Check battery and memory card.',
   a1: 'One minute to the ring. Keep the filter on.',
   c2_annular: 'The ring is complete. Keep the filter on.',
   c3_annular: 'The ring is broken. Keep the filter on.',
@@ -57,7 +60,7 @@ export const VOICE = {
 
 export const DEFAULTS = {
   off: 15, on: 5, offCount: 5, onCount: 10, every: 5, photoCues: true, watchCues: true, beeps: true, volume: 100,
-  camCues: true, track: false, contact: 'beads',
+  camCues: true, focusCues: true, track: false, contact: 'beads',
   iso: 200, f: 8, nd: 5, ev: 0, focal: 400, sensor: 36, own: [],
 };
 
@@ -127,6 +130,16 @@ export function frames(L, set) {
   return out.filter((t) => up(L, t) && (!w || t < w.from - 5 * S || t > w.to + 5 * S)).sort((x, y) => x - y);
 }
 
+// When to focus, always with the filter on. Falling temperature moves the focus, taking a front filter off does not,
+// so the last refocus is in the ten minutes before totality and nothing is touched after it.
+export function focusSteps(L) {
+  if (L.kind === 'none') return [];
+  const mid = L.c2 ?? L.max, out = [{ t: L.c1 - 10 * M, end: L.c1, clip: null, name: 'First focus', note: 'On the edge of the Sun or a sunspot' },
+    { t: (L.c1 + mid) / 2, clip: 'focus_mid', name: 'Check focus', note: 'Warm or cool air can move it' }];
+  if (L.c2) out.push({ t: L.c2 - 9 * M, clip: 'refocus', name: 'Last refocus', note: `Then hands off until the ${L.kind === 'total' ? 'filter is back on' : 'ring is over'}` }, { t: L.c3 + 150 * S, clip: 'focus_after', name: 'Check focus again', note: 'You may have touched the lens' });
+  return out.map((s) => ({ end: s.t + 3 * M, ...s })).filter((s) => up(L, s.t));
+}
+
 // Which camera settings to use when. Each stage starts early enough to turn the dials.
 // Filter, aperture and ISO stay the same all the time; only the shutter speed changes.
 const CORONA = [['prom', 'Prominences', 'k_prom'], ['c01', 'Inner corona', 'k_inner'], ['c02', 'Inner corona', 'k_inner'], ['c05', 'Middle corona', 'k_mid'], ['c1', 'Middle corona', 'k_mid'], ['c2', 'Outer corona', 'k_outer'], ['c4', 'Outer corona', 'k_outer'], ['c8', 'Outer corona', 'k_outer']];
@@ -185,6 +198,7 @@ export function cues(L, set, lengths = {}, rate = 1) {
   } else say('max', L.max + 400, 8);
   say('c4_1', L.c4 - M, 4); say('c4', L.c4 + 400, 8);
   if (set.camCues) for (const s of stages(L, set)) if (s.changed.length) list.push({ id: 'cam', t: s.t, rank: 9, parts: spoken(s) });
+  if (set.focusCues) for (const s of focusSteps(L)) if (s.clip) say(s.clip, s.t, s.clip === 'refocus' ? 8 : 4);
   if (w && !set.track) say('frame', stages(L, set)[1].t + 7.5 * S, 8);
   if (set.photoCues) for (const t of frames(L, set)) say('photo', t, 3);
   const marks = { c1: L.c1, c2: L.c2, max: L.max, c3: L.c3, c4: L.c4 };

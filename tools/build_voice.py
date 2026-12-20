@@ -7,7 +7,7 @@ import numpy as np, sherpa_onnx as so
 d = sys.argv[1]
 text = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', "import('./plan.js').then(m=>console.log(JSON.stringify(m.VOICE)))"]))
 tts = so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(vits=so.OfflineTtsVitsModelConfig(
-    model=f'{d}/en_US-ljspeech-high.onnx', tokens=f'{d}/tokens.txt', data_dir=f'{d}/espeak-ng-data', noise_scale=0.5, noise_scale_w=0.6), num_threads=4)))
+    model=f'{d}/en_US-ljspeech-high.onnx', tokens=f'{d}/tokens.txt', data_dir=f'{d}/espeak-ng-data', noise_scale=0.3, noise_scale_w=0.4), num_threads=4)))
 sr, gap, out, idx = tts.sample_rate, 0.3, [], {}
 pos = gap; out.append(np.zeros(int(gap * sr)))
 for k, s in text.items():
