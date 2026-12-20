@@ -2,6 +2,11 @@
 import { sky, coverTime, HORIZON } from './engine.js';
 const S = 1000, M = 60 * S;
 
+// Shutter speeds a camera offers, in third stops.
+const THIRDS = [8000, 6400, 5000, 4000, 3200, 2500, 2000, 1600, 1250, 1000, 800, 640, 500, 400, 320, 250, 200, 160, 125, 100, 80, 60, 50, 40, 30, 25, 20, 15, 13, 10, 8, 6, 5, 4, 3, 2.5, 2, 1.6, 1.3]
+  .map((d) => [1 / d, `1/${d}`]).concat([1, 1.3, 1.6, 2, 2.5, 3, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30].map((s) => [s, `${s} s`]));
+export const APERTURES = [2.8, 4, 5, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 16, 22], ISOS = [50, 64, 100, 200, 400, 800, 1600, 3200];
+
 // Spoken phrases. tools/build_voice.py turns them into voice/voice.mp3; keep the two in step.
 export const VOICE = {
   test: 'Sound is on. I will tell you when to take the filter off, and when to put it back.',
@@ -12,7 +17,7 @@ export const VOICE = {
   half: 'Half of the Sun is covered.',
   t20: 'Twenty minutes to totality. Watch the light change, and feel the air cool.',
   t10: 'Ten minutes to totality. Check focus, battery and memory card.',
-  t5: 'Five minutes to totality. Set the camera for the diamond ring. Do not zoom or refocus.',
+  t5: 'Five minutes to totality. Do not zoom or refocus.',
   t2: 'Two minutes to totality. Look for shadow bands on plain ground.',
   off60: 'Filter off in one minute.',
   off30: 'Filter off in thirty seconds.',
@@ -23,7 +28,7 @@ export const VOICE = {
   corona: 'Corona. Start your exposure bracket.',
   max_total: 'Maximum eclipse. Look up, and look around the horizon.',
   left60: 'One minute of totality left.',
-  left30: 'Thirty seconds left. Set the camera for the diamond ring.',
+  left30: 'Thirty seconds left.',
   left10: 'Ten seconds left.',
   c3_total: 'The Sun is back. Glasses on.',
   on_in: 'Glasses on. Filter back, in',
@@ -40,10 +45,18 @@ export const VOICE = {
   now_on: 'The filter must be on now.',
   now_off: 'Totality now. The filter can be off.',
   n10: 'Ten.', n9: 'Nine.', n8: 'Eight.', n7: 'Seven.', n6: 'Six.', n5: 'Five.', n4: 'Four.', n3: 'Three.', n2: 'Two.', n1: 'One.',
+  // Camera settings are put together from these: name, then whatever has to change.
+  k_partial: 'Camera, for the partial phases.', k_contact: 'Camera, for the diamond ring.',
+  k_prom: 'Camera, for prominences.', k_inner: 'Camera, for the inner corona.', k_mid: 'Camera, for the middle corona.', k_outer: 'Camera, for the outer corona.',
+  set_s: 'Shutter speed,', set_f: 'Aperture,', set_i: 'I S O,',
+  ...Object.fromEntries(THIRDS.map(([, n]) => ['s:' + n, n.startsWith('1/') ? `one over ${n.slice(2).replace('.', ' point ')}.` : `${n.replace(' s', '').replace('.', ' point ')} ${n === '1 s' ? 'second' : 'seconds'}.`])),
+  ...Object.fromEntries(APERTURES.map((f) => ['f:' + f, `F ${String(f).replace('.', ' point ')}.`])),
+  ...Object.fromEntries(ISOS.map((n) => ['i:' + n, `${n}.`])),
 };
 
 export const DEFAULTS = {
   off: 15, on: 5, offCount: 5, onCount: 10, every: 5, photoCues: true, watchCues: true, beeps: true, volume: 100,
+  camCues: true, track: false, contact: 'beads',
   iso: 100, f: 8, nd: 5, ev: 0, focal: 600, sensor: 36, own: [],
 };
 
@@ -113,6 +126,35 @@ export function frames(L, set) {
   return out.filter((t) => up(L, t) && (!w || t < w.from - 5 * S || t > w.to + 5 * S)).sort((x, y) => x - y);
 }
 
+// Which camera settings to use when. Each stage starts early enough to turn the dials.
+// Filter, aperture and ISO stay the same all the time; only the shutter speed changes.
+const CORONA = [['prom', 'Prominences', 'k_prom'], ['c01', 'Inner corona', 'k_inner'], ['c02', 'Inner corona', 'k_inner'], ['c05', 'Middle corona', 'k_mid'], ['c1', 'Middle corona', 'k_mid'], ['c2', 'Outer corona', 'k_outer'], ['c4', 'Outer corona', 'k_outer'], ['c8', 'Outer corona', 'k_outer']];
+export function stages(L, set) {
+  if (L.kind === 'none') return [];
+  const out = [], w = bare(L, set), add = (t, id, name, clip) => {
+    const s = { t, id, name, clip, shutter: exposure(id, set).label, f: set.f, iso: set.iso }, p = out.at(-1);
+    s.changed = !p ? ['shutter', 'f', 'iso'] : ['shutter', 'f', 'iso'].filter((k) => s[k] !== p[k]);
+    out.push(s);
+  };
+  add(L.c1 - 5 * M, 'partial', L.kind === 'annular' ? 'Partial phases and ring' : 'Partial phases', 'k_partial');
+  if (!w) return out;
+  const lastPhoto = Math.max(0, ...frames(L, set).filter((t) => t < w.from));
+  add(Math.max(w.from - 90 * S, lastPhoto + 4 * S), set.contact, set.contact === 'diamond' ? 'Diamond ring' : 'Diamond ring and beads', 'k_contact');
+  const from = L.c2 + 4 * S, to = L.c3 - 28 * S, room = Math.floor((to - from) / (20 * S));
+  if (room >= 1) {
+    const ok = CORONA.filter(([id]) => { const x = exposure(id, set); return !x.note && (set.track || x.t <= driftLimit(set.focal) * 1.3); });
+    const n = Math.min(room, ok.length, 5);
+    for (let i = 0; i < n; i++) { const c = ok[n === 1 ? Math.floor(ok.length / 2) : Math.round(i * (ok.length - 1) / (n - 1))]; add(from + i * (to - from) / n, ...c); }
+    if (n) add(to, set.contact, 'Second diamond ring', 'k_contact');
+  }
+  add(w.to + 4 * S, 'partial', 'Partial phases', 'k_partial');
+  return out;
+}
+export const stageAt = (list, t) => list.filter((s) => s.t <= t).at(-1) || list[0];
+const spoken = (s) => [s.clip, ...s.changed.flatMap((k) => (k === 'shutter' ? ['set_s', 's:' + s.shutter] : k === 'f' ? ['set_f', 'f:' + s.f] : ['set_i', 'i:' + s.iso]))];
+export const clipsOf = (c) => c.parts || [c.id];
+export const PAUSE = 0.06;
+
 // Everything that makes a sound. rank decides who speaks when two cues collide.
 // `lengths` is the duration of each phrase in seconds, `rate` the practice speed.
 export function cues(L, set, lengths = {}, rate = 1) {
@@ -129,7 +171,7 @@ export function cues(L, set, lengths = {}, rate = 1) {
     // "Remove the filter, in … five, four, three, two, one, Filter off!" The lead-in ends as the count begins.
     const count = (t, n, lead) => { if (!n || rate !== 1) return; say(lead, t - n * S - (lengths[lead] ?? 2) * S - 200, 11); for (let i = n; i > 0; i--) say('n' + i, t - i * S, 11); };
     count(w.from, set.offCount, 'off_in'); count(w.to, set.onCount, 'on_in');
-    if (L.length > 25 * S) say('corona', L.c2 + 8 * S, 3);
+    if (L.length > 25 * S && !set.camCues) say('corona', L.c2 + 8 * S, 3);
     if (more && L.length > 40 * S) say('max_total', L.max, 2);
     if (L.length > 100 * S) say('left60', L.c3 - M, 6);
     if (L.length > 50 * S) say('left30', L.c3 - 30 * S, 7);
@@ -141,11 +183,12 @@ export function cues(L, set, lengths = {}, rate = 1) {
     say('c3_annular', L.c3 + 400, 10);
   } else say('max', L.max + 400, 8);
   say('c4_1', L.c4 - M, 4); say('c4', L.c4 + 400, 8);
+  if (set.camCues) for (const s of stages(L, set)) if (s.changed.length) list.push({ id: 'cam', t: s.t, rank: 9, parts: spoken(s) });
   if (set.photoCues) for (const t of frames(L, set)) say('photo', t, 3);
   const marks = { c1: L.c1, c2: L.c2, max: L.max, c3: L.c3, c4: L.c4 };
   for (const o of set.own || []) if (marks[o.from]) list.push({ id: 'own', text: o.text, t: marks[o.from] + o.sec * S, rank: 3 });
 
-  const len = (c) => (c.id === 'own' ? 0.8 : lengths[c.id] ?? 2) * S * rate, kept = [];
+  const len = (c) => (c.id === 'own' ? 0.8 : clipsOf(c).reduce((a, k) => a + (lengths[k] ?? 2) + PAUSE, -PAUSE)) * S * rate, kept = [];
   for (const c of list.filter((c) => up(L, c.t)).sort((a, b) => b.rank - a.rank || a.t - b.t)) {
     const clash = kept.some((k) => c.t < k.t + len(k) + 50 && k.t < c.t + len(c) + 50);
     // A photo or a personal reminder still shows on screen and clicks, it just loses its words.
@@ -169,15 +212,19 @@ export const SUBJECTS = [
   ['c01', 'Corona, 0.1 radius out', 7, ''], ['c02', 'Corona, 0.2 radius out', 5, ''], ['c05', 'Corona, 0.5 radius out', 3, ''],
   ['c1', 'Corona, 1 radius out', 1, ''], ['c2', 'Corona, 2 radii out', 0, ''], ['c4', 'Corona, 4 radii out', -1, ''], ['c8', 'Corona, 8 radii out', -3, 'Widest streamers'],
 ];
-const THIRDS = [8000, 6400, 5000, 4000, 3200, 2500, 2000, 1600, 1250, 1000, 800, 640, 500, 400, 320, 250, 200, 160, 125, 100, 80, 60, 50, 40, 30, 25, 20, 15, 13, 10, 8, 6, 5, 4, 3, 2.5, 2, 1.6, 1.3]
-  .map((d) => [1 / d, `1/${d}`]).concat([1, 1.3, 1.6, 2, 2.5, 3, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30].map((s) => [s, `${s} s`]));
 export function exposure(id, set) {
   let q = SUBJECTS.find((s) => s[0] === id)[2];
+  const { f, iso } = set;
   if (id === 'partial') q += (5 - set.nd) * Math.log2(10);
-  const t = set.f ** 2 / (set.iso * 2 ** q) * 2 ** set.ev;
+  const t = f ** 2 / (iso * 2 ** q) * 2 ** set.ev;
   if (t < 1 / 9000) return { t, label: '1/8000', note: 'too bright' };
   if (t > 34) return { t, label: '30 s', note: 'too dim' };
   return { t, label: THIRDS.reduce((a, b) => (Math.abs(Math.log(b[0] / t)) < Math.abs(Math.log(a[0] / t)) ? b : a))[1], note: '' };
+}
+// Lowest ISO that does the whole eclipse, so highlights keep the most detail: partial phases at 1/60 s
+// or faster, and in totality the middle corona sharp without tracking.
+export function suggestIso(set, total) {
+  return [100, 200, 400, 800].find((iso) => { const x = { ...set, iso, ev: 0 }; return exposure('partial', x).t <= 1 / 60 && (!total || set.track || exposure('c05', x).t <= driftLimit(set.focal) * 1.3); }) || 1600;
 }
 export const driftLimit = (focal) => 0.012 * 206265 / 15 / focal;     // seconds until the Sun moves 12 microns on the sensor
 export const discSize = (focal) => focal * 0.0093;                    // Sun's image, millimetres

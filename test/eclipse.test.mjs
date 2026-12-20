@@ -1,7 +1,7 @@
 import assert from 'assert';
 import E from '../data/eclipses.js';
 import { local, sky } from '../engine.js';
-import { DEFAULTS, VOICE, cues, bare, filterAt, frames, events, eyesFree, exposure, calendar, adjust } from '../plan.js';
+import { DEFAULTS, VOICE, stages, stageAt, clipsOf, PAUSE, cues, bare, filterAt, frames, events, eyesFree, exposure, calendar, adjust } from '../plan.js';
 import fs from 'fs';
 const get = (id) => E.find((e) => e.id === id), utc = (d, s) => Date.parse(`${d}T${s}Z`);
 const near = (a, b, s, m) => assert(Math.abs(a - b) <= s * 1000, `${m}: ${(a - b) / 1000} s off`);
@@ -37,8 +37,8 @@ const check = (e, p) => {
     if (sky(e, L.o, w.from).alt > 0 && sky(e, L.o, w.to).alt > 0) { assert.equal(list.filter((c) => c.id === 'off').length, 1); assert.equal(list.filter((c) => c.id === 'on').length, 1); }
     for (const t of frames(L, DEFAULTS)) assert(t < w.from || t > w.to, 'partial photos only with the filter on');
   }
-  const talk = list.filter((c) => !c.mute && lengths[c.id]);                 // nobody talks over anybody
-  for (let i = 1; i < talk.length; i++) assert(talk[i].t >= talk[i - 1].t + lengths[talk[i - 1].id] * 1000, `${e.id} ${talk[i - 1].id}/${talk[i].id}`);
+  const talk = list.filter((c) => !c.mute && (c.parts || lengths[c.id])), len = (c) => clipsOf(c).reduce((a, k) => a + lengths[k] + PAUSE, -PAUSE);                 // nobody talks over anybody
+  for (let i = 1; i < talk.length; i++) assert(talk[i].t >= talk[i - 1].t + len(talk[i - 1]) * 1000, `${e.id} ${talk[i - 1].id}/${talk[i].id}`);
   assert(events(L, DEFAULTS).every((x, i, a) => !i || x.t >= a[i - 1].t));
 };
 for (const e of E) {
@@ -61,6 +61,21 @@ const near2 = get('2027-08-02'); // a step inside and outside the edge
 const edge = near2.path.north[50], inside = local(near2, { lat: edge[0] - 0.05, lon: edge[1] }), outside = local(near2, { lat: edge[0] + 0.05, lon: edge[1] });
 assert.equal(inside.kind, 'total'); assert.equal(outside.kind, 'partial');
 assert.equal(adjust(C, { c2: 2, c3: -1 }).length, C.length - 3000);
+
+// Camera stages: always spoken, dials ready before the filter moves, partial photos always on partial settings
+for (const p of [CHE, { lat: 25.6989, lon: 32.6421 }, { lat: edge[0] - 0.05, lon: edge[1] }]) for (const off of [0, 15, 40]) for (const every of [0, 2, 5]) for (const track of [false, true]) for (const f of [8, 5.6]) {
+  const set = { ...DEFAULTS, off, every, track, f, iso: f === 8 ? 100 : 400 }, L = local(near2, p), st = stages(L, set), said = cues(L, set, lengths).filter((c) => c.id === 'cam');
+  assert.equal(said.length, st.filter((x) => x.changed.length).length, 'every change is spoken');
+  assert(st.slice(1).every((x) => x.changed.every((k) => k === 'shutter')), 'only the speed changes');
+  assert(st.every((x, i) => !i || x.t > st[i - 1].t)); for (const c of said) for (const k of c.parts) assert(lengths[k], 'clip ' + k);
+  const w = bare(L, set); assert.notEqual(stageAt(st, w.from).id, 'partial'); assert.notEqual(stageAt(st, w.to).id, 'partial');
+  for (const t of frames(L, set)) assert.equal(stageAt(st, t).id, 'partial');
+}
+assert.deepEqual(stages(C, DEFAULTS).map((x) => x.shutter), ['1/400', '1/6400', '1/800', '1/200', '1/50', '1/13', '1/3', '1/6400', '1/400'].filter(Boolean));
+assert.equal(stages(local(near2, { lat: 42.7, lon: 23.3 }), DEFAULTS).length, 1);
+
+import { suggestIso } from '../plan.js';
+assert.equal(suggestIso(DEFAULTS, true), 100); assert.equal(suggestIso({ ...DEFAULTS, nd: 6 }, false), 200); assert.equal(suggestIso({ ...DEFAULTS, focal: 2000, f: 11 }, true), 200);
 
 // NASA TP-2004-212762 formula: f/8, ISO 100
 const s = { ...DEFAULTS, iso: 100, f: 8 };

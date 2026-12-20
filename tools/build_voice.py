@@ -17,5 +17,5 @@ for k, s in text.items():
     a = a / max(1, np.abs(a).max() / 0.95)
     out += [a, np.zeros(int(gap * sr))]; idx[k] = [round(pos, 3), round(len(a) / sr, 3)]; pos += len(a) / sr + gap
 raw = (np.concatenate(out) * 32767).astype('<i2').tobytes()
-subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 's16le', '-ar', str(sr), '-ac', '1', '-i', '-', '-b:a', '64k', 'voice/voice.mp3'], input=raw, check=True)
+subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 's16le', '-ar', str(sr), '-ac', '1', '-i', '-', '-b:a', '48k', 'voice/voice.mp3'], input=raw, check=True)
 json.dump(idx, open('voice/voice.json', 'w')); print(round(pos), 's', idx)

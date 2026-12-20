@@ -1,5 +1,6 @@
 // Voice and tones on one audio clock, so they are exact and never cut each other off.
 // (iPhone's own speech interrupts other sound, so the phrases are recorded in voice/voice.mp3.)
+import { clipsOf, PAUSE } from './plan.js';
 export class Player {
   ctx = null; wanted = false; clips = {}; buf = null; live = new Set(); onstate = () => {}; volume = 1;
   get on() { return this.ctx?.state === 'running' && !!this.buf; }
@@ -56,7 +57,7 @@ export class Player {
     if (cue.id === 'mark') return this.tone(1320, 0.45, 0.45, wait);
     if (cue.id === 'own') { this.tone(660, 0.18, 0.5, wait); return this.tone(990, 0.3, 0.5, wait + 0.2); }
     if (cue.id === 'photo' && cue.mute) return this.tone(1760, 0.06, 0.4, wait);
-    this.say(cue.id, wait);
+    for (const id of clipsOf(cue)) { this.say(id, wait); wait += (this.clips[id]?.[1] ?? 0) + PAUSE; }
   }
 }
 

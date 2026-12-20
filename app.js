@@ -2,7 +2,7 @@
 import ECLIPSES from './data/eclipses.js';
 import tzlookup from './lib/tz.js';
 import { local, sky, observer, km, bearing } from './engine.js';
-import { DEFAULTS, adjust, bare, filterAt, phaseAt, eyesFree, events, frames, cues, exposure, SUBJECTS, driftLimit, discSize, dimming, calendar } from './plan.js';
+import { DEFAULTS, adjust, bare, filterAt, phaseAt, eyesFree, events, frames, stages, stageAt, cues, exposure, APERTURES, ISOS, suggestIso, SUBJECTS, driftLimit, discSize, dimming, calendar } from './plan.js';
 import { Player, awake, keepAwake } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -53,7 +53,7 @@ const akey = () => `${S.id}@${S.place.lat.toFixed(2)},${S.place.lon.toFixed(2)}`
 function recompute() {
   tz = zone();
   S.L = adjust(local(eclipse(), S.place), S.adj[akey()]);
-  S.plan = events(S.L, S.set);
+  S.plan = events(S.L, S.set); S.stages = stages(S.L, S.set);
   recue();
 }
 function recue() {
@@ -99,6 +99,10 @@ function liveShell() {
     <div class="pick"><button data-do="pickEclipse"><b id="l-date"></b><small id="l-kind"></small></button><button data-do="goPlace"><b id="l-place"></b><small id="l-zone"></small></button></div>
     <div class="stage"><div id="l-sun"></div><p id="l-cap"></p></div>
     <div id="filter"><b></b><span></span></div>
+    <div id="cam" class="cam"><small id="cam-t"></small><div class="shut"><b id="cam-s"></b><small id="cam-n"></small></div>
+      <div class="knobs"><label>Filter<select id="k-nd" data-live="nd">${NDS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label>
+      <label>Aperture<select id="k-f" data-live="f">${APERTURES.map((v) => `<option value="${v}">f/${v}</option>`).join('')}</select></label>
+      <label>ISO<select id="k-iso" data-live="iso">${ISOS.map((v) => `<option value="${v}">${v}</option>`).join('')}</select></label></div><div id="cam-i"></div></div>
     <p class="eyes" id="l-eyes"></p>
     <div class="next"><div id="l-next"></div><b id="l-count"></b></div>
     <div class="facts" id="l-facts"></div>
@@ -114,7 +118,7 @@ function live() {
   const box = $('filter'), [big, side] = box.children;
   $('l-guide').hidden = $('l-prac').hidden = L.kind === 'none';
   if (L.kind === 'none') {
-    put('l-sun', ''); put('l-cap', ''); box.hidden = true; put('l-eyes', ''); put('l-count', ''); put('l-facts', ''); put('l-list', ''); put('l-hint', ''); put('l-warn', ''); $('l-h').hidden = true;
+    put('l-sun', ''); put('l-cap', ''); box.hidden = true; put('l-eyes', ''); $('cam').hidden = true; put('l-count', ''); put('l-facts', ''); put('l-list', ''); put('l-hint', ''); put('l-warn', ''); $('l-h').hidden = true;
     put('l-next', L.below ? 'This eclipse happens while the Sun is below the horizon here. Choose another place or eclipse.' : 'This eclipse does not reach this place. Choose another place or eclipse.');
     return;
   }
@@ -127,6 +131,7 @@ function live() {
   box.className = `${f.on ? '' : 'off'} ${f.next && f.next - t < soon ? 'soon' : ''}`;
   put(big, f.on ? 'Filter ON' : 'Filter OFF');
   put(side, f.next ? `${f.on ? 'Take off in' : 'Put back in'}<i>${f.next - t < soon ? Math.ceil((f.next - t) / 1000) : left(f.next - t)}</i>` : ph === 'after' ? 'Eclipse over' : w ? 'Until the end' : 'All the time');
+  $('cam').hidden = ph === 'after'; if (ph !== 'after') camStrip(t);
   const free = eyesFree(L, t);
   put('l-eyes', ph === 'after' ? '' : free ? 'Eyes: you can look without glasses' : 'Eyes: eclipse glasses on');
 
@@ -146,6 +151,23 @@ function live() {
   put('l-hint', on ? (far ? 'Guidance is ready. Leave the app open in front, on the day.' : 'Keep this app open in front. Do not lock the phone or switch to another app.') : far ? 'On the day, start guidance before first contact. Try Practice first.' : 'Start it now to hear every step. The voice works with the silent switch on.');
   put('l-list', S.plan.filter((e) => e.t > t).slice(0, 5).map(li(t)).join(''));
 }
+const NDS = [[5, 'ND 100000'], [6, 'ND 1000000'], [4, 'ND 10000'], [3.8, 'OD 3.8 film']];
+// Settings to have on the camera right now, and the next change.
+const VALUES = [['shutter', (s) => s.shutter], ['f', (s) => `f/${s.f}`], ['iso', (s) => `ISO ${s.iso}`]];
+function camStrip(t) {
+  const s = stageAt(S.stages, t), fresh = t >= s.t && t - s.t < 12e3, next = S.stages.find((x) => x.t > t && x.changed.length && x !== s);
+  $('cam').classList.toggle('fresh', fresh);
+  put('cam-t', `${fresh ? 'Change now: ' : 'Camera: '}${s.name}`);
+  put('cam-s', s.shutter); $('cam-s').className = fresh && s.changed.includes('shutter') ? 'new' : '';
+  put('cam-n', next ? `Next change in ${left(next.t - t)}<br>${VALUES.filter(([k]) => next.changed.includes(k)).map(([, f]) => f(next)).join(', ')}` : 'No more changes');
+  for (const [id, v, k] of [['k-nd', S.set.nd], ['k-f', s.f, 'f'], ['k-iso', s.iso, 'iso']]) {
+    const el = $(id); if (document.activeElement !== el && el.value !== String(v)) el.value = v;
+    el.parentNode.className = fresh && s.changed.includes(k) ? 'new' : '';
+  }
+  const best = suggestIso(S.set, S.L.kind === 'total'), bad = S.stages.map((g) => exposure(g.id, S.set).note).find(Boolean);
+  put('cam-i', bad ? `<small>${bad === 'too bright' ? 'Baily’s beads would need more than 1/8000. Use a lower ISO or a higher f-number, such as f/8.' : 'Too dark for a 30 s exposure. Use a lower f-number or a higher ISO.'}</small>${best < s.iso ? `<button data-do="bestIso">Use ISO ${best}, recommended</button>` : ''}` : best === s.iso ? '' : `<button data-do="bestIso">Use ISO ${best}, recommended</button>`);
+}
+function dial(key, v) { S.set[key] = v; save(); recompute(); live(); }
 const li = (t) => (e) => `<li class="${e.id === 'on' ? 'f' : e.id === 'off' ? 'f off' : ''} ${e.up ? '' : 'down'} ${e.t < t ? 'past' : ''}"><time>${hms(e.t)}</time><span>${e.name}${e.note ? `<br><span class="soft">${e.note}</span>` : ''}</span><span class="soft">${e.up ? `${pc(e.cover)}<br>${Math.round(e.alt)}° ${wind(e.az)}` : 'Sun is down'}</span></li>`;
 
 // ---- Plan ----
@@ -157,6 +179,9 @@ function plan() {
     <p><b>${verdict(L)}</b> in ${esc(S.place.name)}. From ${hm(L.c1)} to ${hm(L.c4)}, local time (${offset(L.max)}).</p>${other}
     <ol class="times">${S.plan.map(li(now())).join('')}</ol>
     <p class="soft">Right column: how much of the Sun is covered, its height and direction.</p>
+    <h2>Camera changes</h2>
+    <table class="changes">${S.stages.filter((s) => s.changed.length).map((s) => `<tr><td><b>${hms(s.t)}</b></td><td>${s.name}<small>${VALUES.filter(([k]) => !s.changed.includes(k)).map(([, f]) => f(s)).join(', ')}${s.changed.length < 3 ? ' stays' : ''}</small></td><td>${VALUES.filter(([k]) => s.changed.includes(k)).map(([, f]) => f(s)).join('<br>')}</td></tr>`).join('')}</table>
+    <p class="soft">${L.kind === 'total' ? 'The times are when the voice tells you. Only the speed changes; filter, aperture and ISO stay the same.' : 'One setting works from start to end. Change it under Camera.'}</p>
     <h2>Partial photos</h2>
     ${fr.length ? `<p>${fr.length} photos, one every ${S.set.every} min, the same distance from the middle on both sides. Same exposure for all of them gives an even composite.</p><ul class="chips">${fr.map((t) => `<li>${hms(t)}</li>`).join('')}</ul>` : '<p>Photo reminders are off.</p>'}
     ${choice('every', [[0, 'Off'], [2, '2 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min']])}
@@ -185,20 +210,37 @@ const choice = (key, opts) => `<div class="btns" role="group">${opts.map(([v, n]
 
 // ---- Camera ----
 const CHECKS = ['Solar filter fitted, and easy to pull off with one hand', 'Manual exposure, raw files, fixed ISO and white balance', 'Manual focus on the Sun’s edge or a sunspot, ring taped', 'Flash and focus lamp off', 'Long-exposure noise reduction off', 'Image stabilisation off on a tripod', 'Bracketing and burst set up and tried', 'Full battery, empty card, remote release', 'Camera clock set to the phone’s', 'Phone on a power bank, shaded from the Sun: the screen stays on for hours', 'Filter for the finderscope or guide scope too', 'One full practice run with this app'];
+const secs = (label) => (label.startsWith('1/') ? 1 / label.slice(2) : parseFloat(label));
 function camera() {
   const s = S.set, L = S.L, alt = L.kind === 'none' ? 90 : sky(L.e, L.o, L.best).alt, dim = dimming(alt), limit = driftLimit(s.focal), size = discSize(s.focal), total = L.kind === 'total';
   const short = s.sensor === 36 ? 24 : s.sensor === 23.5 ? 15.6 : 13;
   const sel = (key, vals, f = (v) => v) => `<select data-set="${key}">${vals.map((v) => `<option value="${v}" ${s[key] === v ? 'selected' : ''}>${f(v)}</option>`).join('')}</select>`;
   const rows = SUBJECTS.filter(([id]) => total || id === 'partial');
   $('camera').innerHTML = `<h1>Camera</h1>
-    <div class="fields"><label>ISO${sel('iso', [50, 64, 100, 200, 400, 800, 1600, 3200])}</label><label>Aperture${sel('f', [2.8, 4, 5, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 16, 22], (v) => 'f/' + v)}</label>
-    <label>Solar filter${sel('nd', [5, 4, 3.8], (v) => ({ 5: 'ND 5.0 (visual)', 4: 'ND 4.0 (photo only)', 3.8: 'ND 3.8 (photo only)' }[v]))}</label><label>Focal length, mm<input type="number" inputmode="numeric" min="10" max="5000" data-set="focal" value="${s.focal}"></label>
-    <label>Sensor${sel('sensor', [36, 23.5, 17.3], (v) => ({ 36: 'Full frame', 23.5: 'APS-C', 17.3: 'Micro 4/3' }[v]))}</label><label>Correction${sel('ev', [-2, -1, 0, 1, 2, 3, 4], (v) => (v > 0 ? `+${v} stops` : v === 0 ? 'None' : `${v} stops`))}</label></div>
-    <table>${rows.map(([id, name, , tip]) => { const x = exposure(id, s), long = x.t > limit; return `<tr><td>${name}<small>${id === 'partial' ? 'Filter on' : `Filter off${tip ? '. ' + tip : ''}`}</small></td><td>${x.label}${x.note ? `<small>${x.note}</small>` : long ? '<small>needs tracking</small>' : ''}</td></tr>`; }).join('')}</table>
+    <p>Live shows the speed to use now, and the voice tells you when to change it.</p>
+    <p>Keep the same filter, aperture and ISO the whole time. Only the shutter speed changes.</p>
+    <div class="fields"><label>Solar filter${sel('nd', NDS.map((x) => x[0]), (v) => NDS.find((x) => x[0] === v)[1])}</label><label>Aperture${sel('f', APERTURES, (v) => 'f/' + v)}</label><label>ISO${sel('iso', ISOS)}</label><label>Focal length, mm<input type="number" inputmode="numeric" min="10" max="5000" data-set="focal" value="${s.focal}"></label>
+    <label>Sensor${sel('sensor', [36, 23.5, 17.3], (v) => ({ 36: 'Full frame (Z6 II)', 23.5: 'APS-C', 17.3: 'Micro 4/3' }[v]))}</label><label>Correction${sel('ev', [-2, -1, 0, 1, 2, 3, 4], (v) => (v > 0 ? `+${v} stops` : v === 0 ? 'None' : `${v} stops`))}</label></div>
+    ${total ? `<label class="row"><span>Tracking mount<small>Adds the long exposures for the outer corona</small></span><input type="checkbox" role="switch" data-toggle="track" ${s.track ? 'checked' : ''}></label>
+    <div class="fields"><label>At the diamond ring, set the speed for<select data-text="contact">${[['beads', 'Baily’s beads (fast)'], ['chromo', 'Chromosphere'], ['diamond', 'Diamond ring glow (slow)']].map(([v, n]) => `<option value="${v}" ${s.contact === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>` : ''}
+    <table>${rows.map(([id, name, , tip]) => { const x = exposure(id, s), long = x.t > limit * 1.3 && !s.track; return `<tr><td>${name}<small>${id === 'partial' ? 'Filter on' : `Filter off${tip ? '. ' + tip : ''}`}</small></td><td>${x.label}${x.note ? `<small>${x.note}</small>` : long ? '<small>needs tracking</small>' : ''}</td></tr>`; }).join('')}</table>
     <p class="soft">${dim > 0.4 ? `The Sun is only ${Math.round(alt)}° high, so clear air dims it by about ${dim.toFixed(1)} stops. Add that in Correction. ` : ''}Starting points from NASA’s exposure guide. Bracket around them, and test the partial exposure through your filter on any clear day.</p>
     <p>At ${s.focal} mm the Sun is ${size.toFixed(1)} mm wide on the sensor, ${Math.round(size / short * 100)}% of the frame height.${size * 4 > short && total ? ' The outer corona will not fit in the frame.' : ''} Without a tracking mount, stay faster than 1/${Math.max(1, Math.round(1 / limit))} s.</p>
     <h2>Is my ND filter safe?</h2>
-    <p>Use a filter made for the Sun: ND 5.0 film or glass (ND 100000). Ordinary ND8 to ND1000 filters are far too weak, for your eyes and the camera. ND 4.0 and 3.8 solar filters are for photos on a screen only, never for looking through.</p>
+    <p><b>Use ND 100000.</b> It is also written as ND 5.0, OD 5 or 16.6 stops, and lets through 1/100,000 of the light. Solar film such as Baader AstroSolar OD 5.0 is just as strong.</p>
+    <p><b>Too weak:</b> ordinary ND 8 to ND 1000, and stacking them. They can damage the camera and your eyes.</p>
+    <p><b>Stronger or weaker solar filters:</b> ND 1000000 (20 stops) also works, with longer exposures. ND 10000 and OD 3.8 film are only for photos, for people who know they need shorter exposures.</p>
+    <p><b>For the lens, not for eyes.</b> Most ND 100000 photo filters are not certified for looking through. Use the camera’s screen or electronic viewfinder, and eclipse glasses marked ISO 12312-2 for your eyes.</p>
+    <p><b>Magnetic is best,</b> because it has to come off in two seconds. With NiSi JetMag Pro, the filter needs a JetMag Pro ring in your lens’s thread size. The ring stays on the lens and only the filter comes off. Practise on the tripod so the pull does not move the camera. The filter can get hot in the Sun.</p>
+    <h2>Which ISO?</h2>
+    <p><b>ISO ${suggestIso(s, total)} the whole time</b>, for the lens above. Low ISO keeps the most detail between the bright inner and faint outer corona. Raise it to 200 or 400 when long exposures come out blurred without tracking, or through thin cloud. Never use Auto ISO.</p>
+    <h2>Nikon Z6 II setup</h2>
+    <p><b>Custom Setting d5, Shutter type: Auto</b> (or Mechanical). The electronic front-curtain option stops at 1/2000 s, too slow for Baily’s beads.</p>
+    <p><b>Mode M,</b> Auto ISO off, NEF (RAW), white balance Direct sunlight.</p>
+    <p><b>Manual focus</b> on the Sun’s edge with the filter on, zoomed in on the screen.</p>
+    <p><b>Continuous H</b> for the diamond ring. Take single photos after “Filter off”, then hold the release during the five beeps before totality. A longer burst can fill the buffer at the best moment.</p>
+    <p><b>Use the screen or the viewfinder.</b> Both are electronic, so you never look at the Sun directly.</p>
+    <p>The rear dial changes the speed, and one click is a third of a stop. From ${exposure('partial', s).label} to ${exposure(s.contact, s).label} is ${Math.round(Math.abs(Math.log2(secs(exposure('partial', s).label) / secs(exposure(s.contact, s).label))) * 3)} clicks.</p>
     <h2>Before you leave</h2>
     ${CHECKS.map((c, i) => `<label class="check"><input type="checkbox" data-check="${i}" ${S.done.includes(i) ? 'checked' : ''}>${c}</label>`).join('')}`;
 }
@@ -278,13 +320,13 @@ function settings() {
   const s = S.set, a = S.adj[akey()] || {}, sign = (v) => `${v > 0 ? '+' : ''}${v || 0} s`;
   $('settings').innerHTML = `<h1>Settings</h1>
     <h2>Filter</h2>
-    ${step('off', 0, 40, 1, 'Take it off before totality<small>15 s is enough for the diamond ring. Some photographers use 30</small>', `${s.off} s`)}
+    ${step('off', 0, 40, 1, 'Take it off before totality<small>15 s is enough for the diamond ring. Some photographers use 30. Nikon advises 0: only once totality has begun</small>', `${s.off} s`)}
     ${step('on', 0, 20, 1, 'Put it back after totality<small>5 s catches the second diamond ring</small>', `${s.on} s`)}
     <div class="row"><span>Spoken count before “Filter off”</span></div>${choice('offCount', COUNTS)}
     <div class="row"><span>Spoken count before “Filter on”<small>With 10, you hear “Glasses on” and the count before totality ends</small></span></div>${choice('onCount', COUNTS)}
     <p class="soft">This is for the lens, with a mirrorless screen or electronic viewfinder. Your eyes need eclipse glasses until totality has begun. With an optical viewfinder, set both to 0.</p>
     <h2>Voice</h2>
-    ${toggle('photoCues', 'Partial photos', 'Says when to take each one')}${toggle('watchCues', 'Things to notice', 'Shadow bands, falling temperature, planets')}${toggle('beeps', 'Countdown beeps', 'Last five seconds before each contact')}
+    ${toggle('camCues', 'Camera settings', 'Says the new shutter speed when it changes')}${toggle('photoCues', 'Partial photos', 'Says when to take each one')}${toggle('watchCues', 'Things to notice', 'Shadow bands, falling temperature, planets')}${toggle('beeps', 'Countdown beeps', 'Last five seconds before each contact')}
     <label class="row"><span>Volume<small>Also raise the phone’s own volume</small></span><input type="range" min="20" max="100" step="10" value="${s.volume}" data-range="volume" style="max-width:150px"></label>
     <div class="btns"><button data-do="testSound">Test the voice</button></div>
     <h2>My reminders</h2>
@@ -382,6 +424,7 @@ async function shareFile(name, type, text) {
 }
 const ACT = {
   pickEclipse, allEclipses() { allEclipses = !allEclipses; $('sheet').close(); pickEclipse(); }, close() { $('sheet').close(); },
+  bestIso() { dial('iso', suggestIso(S.set, S.L.kind === 'total')); },
   goPlace() { location.hash = 'place'; },
   useEclipse(b) { $('sheet').close(); if (S.practice) endPractice(); S.id = b.dataset.id; change(); },
   guide() { if (S.guiding && player.on) { if (S.practice) { S.wasGuiding = false; endPractice(); } else stopGuide(); } else startGuide(); },
@@ -429,8 +472,10 @@ document.addEventListener('submit', (e) => {
 });
 document.addEventListener('change', (e) => {
   const d = e.target.dataset;
-  if (d.toggle) { S.set[d.toggle] = e.target.checked; save(); recompute(); }
-  if (d.set) { const v = +e.target.value; if (v > 0 || d.set === 'ev') S.set[d.set] = v; const y = scrollY; save(); camera(); scrollTo(0, y); }
+  if (d.toggle) { S.set[d.toggle] = e.target.checked; save(); recompute(); if (S.tab === 'camera') { const y = scrollY; camera(); scrollTo(0, y); } }
+  if (d.live) { e.target.blur(); dial(d.live, +e.target.value); }
+  if (d.text) { S.set[d.text] = e.target.value; const y = scrollY; save(); recompute(); camera(); scrollTo(0, y); }
+  if (d.set) { const v = +e.target.value; if (v > 0 || d.set === 'ev') S.set[d.set] = v; const y = scrollY; save(); recompute(); camera(); scrollTo(0, y); }
   if (d.check) { const i = +d.check; S.done = e.target.checked ? [...S.done, i] : S.done.filter((x) => x !== i); store.set('checks', S.done); }
 });
 document.addEventListener('input', (e) => { if (e.target.dataset.range) { S.set.volume = +e.target.value; player.setVolume(S.set.volume / 100); save(); } });
