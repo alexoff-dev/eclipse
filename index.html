@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Eclipse</title>
+<meta name="description" content="Solar eclipse guide for photographers: exact phase times for your place, and a voice that says when the filter comes off and goes back on.">
+<meta name="theme-color" content="#1f5c9e">
+<meta name="apple-mobile-web-app-title" content="Eclipse">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="practice" hidden><span>Practice, not real time<time id="p-clock"></time></span><button data-do="endPractice">End</button></div>
+<main id="live"></main>
+<main id="plan" hidden></main>
+<main id="camera" hidden></main>
+<main id="place" hidden></main>
+<main id="settings" hidden></main>
+<nav id="tabs" aria-label="Sections">
+  <a href="#live">Live</a><a href="#plan">Plan</a><a href="#camera">Camera</a><a href="#place">Place</a><a href="#settings">Settings</a>
+</nav>
+<dialog id="sheet"></dialog>
+<div id="note" role="status"></div>
+<script src="lib/leaflet.js" defer></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,453 @@
+// Screens. The astronomy is in engine.js, the plan in plan.js, the sound in sound.js.
+import ECLIPSES from './data/eclipses.js';
+import tzlookup from './lib/tz.js';
+import { local, sky, observer, km, bearing } from './engine.js';
+import { DEFAULTS, adjust, bare, filterAt, phaseAt, eyesFree, events, frames, cues, exposure, SUBJECTS, driftLimit, discSize, dimming, calendar } from './plan.js';
+import { Player, awake, keepAwake } from './sound.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('eclipse.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('eclipse.' + k, JSON.stringify(v)); } catch {} },
+};
+const START = [{ name: 'Chefchaouen, Morocco', lat: 35.1688, lon: -5.2636, alt: 600 }, { name: 'Luxor, Egypt', lat: 25.6989, lon: 32.6421, alt: 80 }, { name: 'Sofia, Bulgaria', lat: 42.6977, lon: 23.3219, alt: 550 }];
+
+const S = {
+  set: { ...DEFAULTS, ...store.get('settings', {}) },
+  places: store.get('places', START), place: store.get('place', START[0]),
+  id: store.get('eclipse', null), adj: store.get('adjust', {}), done: store.get('checks', []),
+  tab: 'live', guiding: false, practice: null, L: null, plan: [], cues: [],
+};
+const upcoming = () => ECLIPSES.filter((e) => e.ms + 4 * 3600e3 > Date.now());
+const eclipse = () => ECLIPSES.find((e) => e.id === S.id);
+if (!eclipse() || eclipse().ms + 12 * 3600e3 < Date.now()) S.id = (upcoming().find((e) => local(e, S.place).kind === 'total') || upcoming()[0] || ECLIPSES.at(-1)).id;
+
+const player = new Player();
+player.setVolume(S.set.volume / 100);
+
+// ---- time ----
+const now = () => (S.practice ? S.practice.at + (Date.now() - S.practice.since) * S.practice.rate : Date.now());
+const zone = () => { try { return tzlookup(S.place.lat, S.place.lon); } catch { return 'UTC'; } };
+let tz = 'UTC';
+const fmt = (o) => { try { return new Intl.DateTimeFormat('en-GB', { timeZone: tz, ...o }); } catch { return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', ...o }); } };
+const hms = (t) => fmt({ hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(Math.round(t / 1000) * 1000);
+const hm = (t) => fmt({ hour: '2-digit', minute: '2-digit' }).format(t);
+const day = (t, long) => fmt(long ? { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' } : { day: 'numeric', month: 'short', year: 'numeric' }).format(t);
+const offset = (t) => (fmt({ timeZoneName: 'longOffset' }).formatToParts(t).find((p) => p.type === 'timeZoneName')?.value || 'GMT').replace('GMT', 'UTC').replace(/^UTC$/, 'UTC+0').replace(/([+-])0?(\d+):(\d\d)/, (_, a, h, m) => a + h + (m === '00' ? '' : ':' + m));
+const span = (ms) => { const s = Math.round(ms / 1000), m = Math.floor(s / 60); return m ? `${m} min ${s % 60} s` : `${s} s`; };
+const left = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1000)), p = (n) => String(n).padStart(2, '0');
+  if (s >= 172800) return `${Math.floor(s / 86400)} days`;
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}` : `${Math.floor(s / 60)}:${p(s % 60)}`;
+};
+const WIND = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const wind = (az) => WIND[Math.round(az / 45) % 8];
+// Never round 99.6% up to a full 100%.
+const pc = (c) => (c >= 1 ? '100%' : `${Math.min(99.9, c * 100).toFixed(c > 0.99 ? 1 : 0)}%`);
+const TYPE = { total: 'Total', annular: 'Annular', hybrid: 'Hybrid', partial: 'Partial' };
+const verdict = (L) => (L.kind === 'none' ? 'Not visible here' : L.kind === 'total' ? `Total, ${span(L.length)}` : L.kind === 'annular' ? `Ring, ${span(L.length)}` : `Partial, ${pc(L.cover)}`);
+
+// ---- state ----
+const akey = () => `${S.id}@${S.place.lat.toFixed(2)},${S.place.lon.toFixed(2)}`;
+function recompute() {
+  tz = zone();
+  S.L = adjust(local(eclipse(), S.place), S.adj[akey()]);
+  S.plan = events(S.L, S.set);
+  recue();
+}
+function recue() {
+  S.cues = cues(S.L, S.set, player.lengths, S.practice?.rate || 1);
+  player.silence(); last = now();
+}
+function save() { store.set('settings', S.set); store.set('place', S.place); store.set('places', S.places); store.set('eclipse', S.id); store.set('adjust', S.adj); }
+function change() { save(); recompute(); render(); }
+let noteTimer;
+function note(text) { const n = $('note'); n.textContent = text; n.classList.add('show'); clearTimeout(noteTimer); noteTimer = setTimeout(() => n.classList.remove('show'), 4000); }
+
+// ---- the Sun ----
+const POLAR = (a, r) => [50 - r * Math.sin(a), 50 - r * Math.cos(a)];      // zenith up, east to the left
+function sunSvg(t) {
+  const q = sky(S.L.e, S.L.o, t), r = 26, k = r / q.rs, rm = q.rm * k, [mx, my] = POLAR(q.angle, q.m * k);
+  const total = q.L2 < 0 && q.m < -q.L2, touching = q.m < q.L1;
+  // The last sliver is thinner than a pixel, so it gets the glare the eye would see.
+  const [gx, gy] = POLAR(q.angle + Math.PI, r), bead = q.cover > 0.97 ? `<circle cx="${gx.toFixed(2)}" cy="${gy.toFixed(2)}" r="${(5 + 160 * (1 - q.cover)).toFixed(2)}" fill="url(#bead)"/><circle cx="50" cy="50" r="${r}" fill="none" stroke="#ffe27a" stroke-opacity=".4" stroke-width=".6"/>` : '';
+  return `<svg viewBox="0 0 100 100" role="img" aria-label="${total ? 'Totality' : `Sun ${pc(q.cover)} covered`}"><defs>
+    <radialGradient id="cor"><stop offset=".5" stop-color="#fff"/><stop offset=".64" stop-color="#cfe0f5" stop-opacity=".5"/><stop offset="1" stop-color="#8fb4e0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="bead"><stop offset=".15" stop-color="#fffbe8"/><stop offset=".4" stop-color="#ffe27a" stop-opacity=".7"/><stop offset="1" stop-color="#ffe27a" stop-opacity="0"/></radialGradient>
+    <clipPath id="disc"><circle cx="50" cy="50" r="${r}"/></clipPath></defs>
+    ${total ? '<circle cx="50" cy="50" r="54" fill="url(#cor)"/>' : `<circle cx="50" cy="50" r="${r}" fill="#ffe27a"/>`}
+    ${touching ? `<circle cx="${mx.toFixed(2)}" cy="${my.toFixed(2)}" r="${rm.toFixed(2)}" fill="${total ? '#020409' : 'var(--sky)'}" ${total ? '' : 'clip-path="url(#disc)"'}/>
+      ${total ? '' : `<circle cx="${mx.toFixed(2)}" cy="${my.toFixed(2)}" r="${rm.toFixed(2)}" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width=".5"/>${bead}`}` : ''}</svg>`;
+}
+const mix = (a, b, f) => a.map((x, i) => Math.round(x + (b[i] - x) * f));
+function paintSky(t) {
+  const L = S.L, ph = phaseAt(L, t), c = ph === 'partial' || ph === 'annular' ? sky(L.e, L.o, t).cover : 0;
+  const rgb = ph === 'total' ? [0, 0, 0] : mix([31, 92, 158], [8, 22, 50], c ** 2.2);
+  const css = `rgb(${rgb})`;
+  if (paintSky.css !== css) {
+    paintSky.css = css; document.documentElement.style.setProperty('--sky', css);
+    document.querySelector('meta[name=theme-color]').content = css; document.body.classList.toggle('dark', ph === 'total');
+  }
+}
+
+// ---- Live ----
+let tapped = false;
+document.addEventListener('click', () => setTimeout(() => { tapped = true; }, 1500), { once: true });
+function liveShell() {
+  $('live').innerHTML = `
+    <div class="pick"><button data-do="pickEclipse"><b id="l-date"></b><small id="l-kind"></small></button><button data-do="goPlace"><b id="l-place"></b><small id="l-zone"></small></button></div>
+    <div class="stage"><div id="l-sun"></div><p id="l-cap"></p></div>
+    <div id="filter"><b></b><span></span></div>
+    <p class="eyes" id="l-eyes"></p>
+    <div class="next"><div id="l-next"></div><b id="l-count"></b></div>
+    <div class="facts" id="l-facts"></div>
+    <div id="l-warn"></div>
+    <div class="guide"><button class="main" data-do="guide" id="l-guide"></button><button data-do="practice" id="l-prac">Practice</button></div>
+    <p class="soft" id="l-hint"></p>
+    <h2 id="l-h">Coming up</h2><ol class="times" id="l-list"></ol>`;
+}
+const put = (id, html) => { const n = typeof id === 'string' ? $(id) : id; if (n && n._h !== html) { n._h = html; n.innerHTML = html; } };
+function live() {
+  const L = S.L, t = now(), ph = phaseAt(L, t), far = L.kind !== 'none' && L.c1 - t > 2 * 3600e3;
+  put('l-date', day(eclipse().ms)); put('l-kind', verdict(L)); put('l-place', esc(S.place.name)); put('l-zone', `Local, ${offset(eclipse().ms)}`);
+  const box = $('filter'), [big, side] = box.children;
+  $('l-guide').hidden = $('l-prac').hidden = L.kind === 'none';
+  if (L.kind === 'none') {
+    put('l-sun', ''); put('l-cap', ''); box.hidden = true; put('l-eyes', ''); put('l-count', ''); put('l-facts', ''); put('l-list', ''); put('l-hint', ''); put('l-warn', ''); $('l-h').hidden = true;
+    put('l-next', L.below ? 'This eclipse happens while the Sun is below the horizon here. Choose another place or eclipse.' : 'This eclipse does not reach this place. Choose another place or eclipse.');
+    return;
+  }
+  box.hidden = false; $('l-h').hidden = false;
+  const shown = far || ph === 'after' ? L.best : t, q = sky(L.e, L.o, t), full = L.kind === 'total';
+  put('l-sun', sunSvg(shown));
+  put('l-cap', far ? `How it looks at maximum, ${hms(L.best)}` : ph === 'after' ? 'Maximum, as it was' : ph === 'total' ? 'Totality' : ph === 'annular' ? 'The ring' : ph === 'before' ? 'Not started yet' : `${pc(q.cover)} covered`);
+
+  const f = filterAt(L, S.set, t), w = bare(L, S.set), soon = ((f.on ? S.set.offCount : S.set.onCount) || 5) * 1000;
+  box.className = `${f.on ? '' : 'off'} ${f.next && f.next - t < soon ? 'soon' : ''}`;
+  put(big, f.on ? 'Filter ON' : 'Filter OFF');
+  put(side, f.next ? `${f.on ? 'Take off in' : 'Put back in'}<i>${f.next - t < soon ? Math.ceil((f.next - t) / 1000) : left(f.next - t)}</i>` : ph === 'after' ? 'Eclipse over' : w ? 'Until the end' : 'All the time');
+  const free = eyesFree(L, t);
+  put('l-eyes', ph === 'after' ? '' : free ? 'Eyes: you can look without glasses' : 'Eyes: eclipse glasses on');
+
+  const ev = S.plan.filter((e) => e.t > t && !['off', 'on'].includes(e.id)), n = ev[0];
+  put('l-next', n ? `${n.name} at ${hms(n.t)}${far ? `, ${day(n.t)}` : ''}` : 'The eclipse is over'); put('l-count', n ? left(n.t - t) : '');
+  const shot = frames(L, S.set).find((x) => x > t), top = far ? sky(L.e, L.o, L.best) : q;
+  put('l-facts', `<span>Sun <b>${Math.round(top.alt)}°</b> high, <b>${wind(top.az)}</b> ${Math.round(top.az)}°${far ? ' at maximum' : ''}</span>${shot && ph !== 'after' ? `<span>Next partial photo <b>${hms(shot)}</b></span>` : ''}${awake() ? '<span>Screen stays <b>on</b></span>' : ''}`);
+
+  const on = S.guiding, broken = on && !player.on;
+  const warns = [];
+  if (broken) warns.push('<p class="alarm">The sound has stopped. Tap “Turn sound back on”.</p>');
+  if (!awake() && (tapped || on)) warns.push('<p class="alarm">This phone does not let the app keep the screen on. Set Settings, Display &amp; Brightness, Auto-Lock to Never for today.</p>');
+  if (full && L.length < 45e3) warns.push(`<p class="alarm">You are near the edge of the path. Totality lasts only about ${span(L.length)} and can be a few seconds off. Watch the Sun itself before you take the filter off.</p>`);
+  if (S.set.off > 0 && !f.on && t < L.c2) warns.push('<p class="alarm">The Sun is still out. Do not look through an optical viewfinder now.</p>');
+  put('l-warn', warns.join(''));
+  put('l-guide', broken ? 'Turn sound back on' : on ? 'Stop voice guidance' : 'Start voice guidance');
+  put('l-hint', on ? (far ? 'Guidance is ready. Leave the app open in front, on the day.' : 'Keep this app open in front. Do not lock the phone or switch to another app.') : far ? 'On the day, start guidance before first contact. Try Practice first.' : 'Start it now to hear every step. The voice works with the silent switch on.');
+  put('l-list', S.plan.filter((e) => e.t > t).slice(0, 5).map(li(t)).join(''));
+}
+const li = (t) => (e) => `<li class="${e.id === 'on' ? 'f' : e.id === 'off' ? 'f off' : ''} ${e.up ? '' : 'down'} ${e.t < t ? 'past' : ''}"><time>${hms(e.t)}</time><span>${e.name}${e.note ? `<br><span class="soft">${e.note}</span>` : ''}</span><span class="soft">${e.up ? `${pc(e.cover)}<br>${Math.round(e.alt)}° ${wind(e.az)}` : 'Sun is down'}</span></li>`;
+
+// ---- Plan ----
+function plan() {
+  const L = S.L;
+  if (L.kind === 'none') { $('plan').innerHTML = '<h1>Plan</h1><p>This eclipse is not visible from the chosen place.</p><button data-do="pickEclipse">Choose an eclipse</button>'; return; }
+  const fr = frames(L, S.set), other = L.kind === 'total' ? '' : nearest();
+  $('plan').innerHTML = `<h1>${day(L.max, true)}</h1>
+    <p><b>${verdict(L)}</b> in ${esc(S.place.name)}. From ${hm(L.c1)} to ${hm(L.c4)}, local time (${offset(L.max)}).</p>${other}
+    <ol class="times">${S.plan.map(li(now())).join('')}</ol>
+    <p class="soft">Right column: how much of the Sun is covered, its height and direction.</p>
+    <h2>Partial photos</h2>
+    ${fr.length ? `<p>${fr.length} photos, one every ${S.set.every} min, the same distance from the middle on both sides. Same exposure for all of them gives an even composite.</p><ul class="chips">${fr.map((t) => `<li>${hms(t)}</li>`).join('')}</ul>` : '<p>Photo reminders are off.</p>'}
+    ${choice('every', [[0, 'Off'], [2, '2 min'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min']])}
+    <h2>Clouds</h2><p id="cloud">${L.max - Date.now() > 15 * 864e5 ? 'The forecast appears here 15 days before the eclipse.' : 'Loading…'}</p>
+    <h2>Take it with you</h2>
+    <div class="btns"><button data-do="ics">Add to calendar</button><button data-do="share">Share times</button></div>
+    <p class="soft">The calendar alerts ring even when this app is closed, but only to the nearest few seconds. Use voice guidance for the filter.</p>`;
+  if (L.max - Date.now() <= 15 * 864e5 && L.c4 > Date.now()) clouds();
+}
+function nearest() {
+  const p = eclipse().path; if (!p) return '';
+  let best = null;
+  for (const [lat, lon] of p.mid) { const d = km(S.place, { lat, lon }); if (!best || d < best.d) best = { d, lat, lon }; }
+  return `<p class="soft">The middle of the ${eclipse().type === 'annular' ? 'ring' : 'totality'} path is ${Math.round(best.d).toLocaleString('en')} km away, to the ${wind(bearing(S.place, best))}.</p>`;
+}
+async function clouds() {
+  const L = S.L, el = $('cloud');
+  try {
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${S.place.lat.toFixed(2)}&longitude=${S.place.lon.toFixed(2)}&hourly=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high&timeformat=unixtime&forecast_days=16`);
+    const h = (await r.json()).hourly, rows = h.time.map((x, i) => [x * 1000, h.cloud_cover[i], h.cloud_cover_low[i], h.cloud_cover_mid[i], h.cloud_cover_high[i]]).filter(([x, c]) => c != null && x > L.c1 - 36e5 && x < L.c4 + 36e5);
+    if (S.L !== L || !$('cloud')) return;
+    el.innerHTML = rows.length ? `${rows.map((x) => `${hm(x[0])}: <b>${x[1]}%</b> (low ${x[2]}, middle ${x[3]}, high ${x[4]})`).join('<br>')}<br><small>Forecast by Open-Meteo.com. High thin cloud still lets you photograph the corona’s inner part.</small>` : 'The forecast does not reach the eclipse yet.';
+  } catch { if (el) el.textContent = 'No forecast without internet.'; }
+}
+const choice = (key, opts) => `<div class="btns" role="group">${opts.map(([v, n]) => `<button data-do="choose" data-key="${key}" data-v="${v}" aria-pressed="${S.set[key] === v}">${n}</button>`).join('')}</div>`;
+
+// ---- Camera ----
+const CHECKS = ['Solar filter fitted, and easy to pull off with one hand', 'Manual exposure, raw files, fixed ISO and white balance', 'Manual focus on the Sun’s edge or a sunspot, ring taped', 'Flash and focus lamp off', 'Long-exposure noise reduction off', 'Image stabilisation off on a tripod', 'Bracketing and burst set up and tried', 'Full battery, empty card, remote release', 'Camera clock set to the phone’s', 'Phone on a power bank, shaded from the Sun: the screen stays on for hours', 'Filter for the finderscope or guide scope too', 'One full practice run with this app'];
+function camera() {
+  const s = S.set, L = S.L, alt = L.kind === 'none' ? 90 : sky(L.e, L.o, L.best).alt, dim = dimming(alt), limit = driftLimit(s.focal), size = discSize(s.focal), total = L.kind === 'total';
+  const short = s.sensor === 36 ? 24 : s.sensor === 23.5 ? 15.6 : 13;
+  const sel = (key, vals, f = (v) => v) => `<select data-set="${key}">${vals.map((v) => `<option value="${v}" ${s[key] === v ? 'selected' : ''}>${f(v)}</option>`).join('')}</select>`;
+  const rows = SUBJECTS.filter(([id]) => total || id === 'partial');
+  $('camera').innerHTML = `<h1>Camera</h1>
+    <div class="fields"><label>ISO${sel('iso', [50, 64, 100, 200, 400, 800, 1600, 3200])}</label><label>Aperture${sel('f', [2.8, 4, 5, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 16, 22], (v) => 'f/' + v)}</label>
+    <label>Solar filter${sel('nd', [5, 4, 3.8], (v) => ({ 5: 'ND 5.0 (visual)', 4: 'ND 4.0 (photo only)', 3.8: 'ND 3.8 (photo only)' }[v]))}</label><label>Focal length, mm<input type="number" inputmode="numeric" min="10" max="5000" data-set="focal" value="${s.focal}"></label>
+    <label>Sensor${sel('sensor', [36, 23.5, 17.3], (v) => ({ 36: 'Full frame', 23.5: 'APS-C', 17.3: 'Micro 4/3' }[v]))}</label><label>Correction${sel('ev', [-2, -1, 0, 1, 2, 3, 4], (v) => (v > 0 ? `+${v} stops` : v === 0 ? 'None' : `${v} stops`))}</label></div>
+    <table>${rows.map(([id, name, , tip]) => { const x = exposure(id, s), long = x.t > limit; return `<tr><td>${name}<small>${id === 'partial' ? 'Filter on' : `Filter off${tip ? '. ' + tip : ''}`}</small></td><td>${x.label}${x.note ? `<small>${x.note}</small>` : long ? '<small>needs tracking</small>' : ''}</td></tr>`; }).join('')}</table>
+    <p class="soft">${dim > 0.4 ? `The Sun is only ${Math.round(alt)}° high, so clear air dims it by about ${dim.toFixed(1)} stops. Add that in Correction. ` : ''}Starting points from NASA’s exposure guide. Bracket around them, and test the partial exposure through your filter on any clear day.</p>
+    <p>At ${s.focal} mm the Sun is ${size.toFixed(1)} mm wide on the sensor, ${Math.round(size / short * 100)}% of the frame height.${size * 4 > short && total ? ' The outer corona will not fit in the frame.' : ''} Without a tracking mount, stay faster than 1/${Math.max(1, Math.round(1 / limit))} s.</p>
+    <h2>Is my ND filter safe?</h2>
+    <p>Use a filter made for the Sun: ND 5.0 film or glass (ND 100000). Ordinary ND8 to ND1000 filters are far too weak, for your eyes and the camera. ND 4.0 and 3.8 solar filters are for photos on a screen only, never for looking through.</p>
+    <h2>Before you leave</h2>
+    ${CHECKS.map((c, i) => `<label class="check"><input type="checkbox" data-check="${i}" ${S.done.includes(i) ? 'checked' : ''}>${c}</label>`).join('')}`;
+}
+
+// ---- Place ----
+let map, pin, shape;
+function place() {
+  const p = S.place;
+  $('place').innerHTML = `<h1>${esc(p.name)}</h1>
+    <p id="pl-what"></p>
+    <div class="btns"><button class="main" data-do="gps">Use my location</button></div>
+    <form id="search"><input type="search" id="q" placeholder="Search for a town" aria-label="Search for a town" autocomplete="off" enterkeyhint="search"></form><div class="list" id="found"></div>
+    <div id="map"></div>
+    <p class="soft">${eclipse().path ? `Tap the map to choose a spot. The band is where the eclipse is ${eclipse().type === 'annular' ? 'a full ring' : 'total'}.` : 'Tap the map to choose a spot. This eclipse is partial everywhere.'}</p>
+    <form id="coords"><div class="fields"><label>Latitude<input id="c-lat" inputmode="text" value="${p.lat.toFixed(5)}"></label><label>Longitude<input id="c-lon" inputmode="text" value="${p.lon.toFixed(5)}"></label><label>Height, m<input id="c-alt" inputmode="text" value="${Math.round(p.alt || 0)}"></label><label>Name<input id="c-name" value="${esc(p.name)}"></label></div>
+    <p class="soft">South and west are negative.</p><div class="btns"><button type="submit">Use these</button><button type="button" data-do="keepPlace">Save place</button></div></form>
+    <h2>Saved places</h2><div class="list">${S.places.map((x, i) => `<div class="saved"><button data-do="usePlace" data-i="${i}"><span>${esc(x.name)}</span><span><small>${verdict(local(eclipse(), x))}</small></span></button><button data-do="dropPlace" data-i="${i}" aria-label="Remove ${esc(x.name)}">Remove</button></div>`).join('') || '<p class="soft">None yet.</p>'}</div>`;
+  placeInfo(); drawMap();
+}
+function placeInfo() {
+  const p = S.place, gps = p.acc ? ` GPS, within ${Math.round(p.acc)} m.` : '';
+  put('pl-what', `<b>${verdict(S.L)}</b> on ${day(eclipse().ms)}. Times are shown in ${tz.replace(/_/g, ' ')} (${offset(eclipse().ms)}).${gps}`);
+}
+function drawMap() {
+  const Lf = window.L; map?.remove(); map = null;
+  if (!Lf || S.tab !== 'place') return;
+  map = Lf.map('map', { zoomControl: true, attributionControl: true, worldCopyJump: true }).setView([S.place.lat, S.place.lon], 5);
+  Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
+  const path = eclipse().path;
+  if (path) {
+    // keep each line continuous across the date line, near the chosen place
+    const run = (pts, ref) => { let prev = ref; return pts.map(([a, b]) => { while (b - prev > 180) b -= 360; while (b - prev < -180) b += 360; prev = b; return [a, b]; }); };
+    const mid = run(path.mid, path.mid[0][1]), n = run(path.north, mid[0][1]), s = run(path.south, mid[0][1]);
+    const mlon = mid[Math.floor(mid.length / 2)][1], sh = Math.round((S.place.lon - mlon) / 360) * 360, mv = (l) => l.map(([a, b]) => [a, b + sh]);
+    shape = Lf.layerGroup([Lf.polygon([...mv(n), ...mv(s).reverse()], { color: '#14213d', weight: 1.5, fillColor: '#14213d', fillOpacity: 0.3, interactive: false }), Lf.polyline(mv(mid), { color: '#c1121f', weight: 2, interactive: false })]).addTo(map);
+  }
+  pin = Lf.marker([S.place.lat, S.place.lon], { icon: Lf.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(map);
+  map.on('click', (e) => { const c = e.latlng.wrap(); choosePlace({ name: `${c.lat.toFixed(3)}, ${c.lng.toFixed(3)}`, lat: c.lat, lon: c.lng, alt: 0 }, true); });
+}
+function choosePlace(p, fromMap) {
+  if (S.practice) endPractice();
+  S.place = p; save(); recompute();
+  if (fromMap && map) {
+    pin.setLatLng([p.lat, p.lon]); document.querySelector('#place h1').textContent = p.name; placeInfo();
+    $('c-lat').value = p.lat.toFixed(5); $('c-lon').value = p.lon.toFixed(5); $('c-alt').value = Math.round(p.alt || 0); $('c-name').value = p.name; height(p);
+  } else render();
+}
+// Height moves the times by about a second per kilometre or two, so it is nice to have, not needed.
+async function height(p) {
+  try { const h = (await (await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${p.lat.toFixed(4)}&longitude=${p.lon.toFixed(4)}`)).json()).elevation?.[0]; if (Number.isFinite(h) && S.place === p) { p.alt = h; if ($('c-alt')) $('c-alt').value = Math.round(h); save(); recompute(); } } catch {}
+}
+const locate = () => new Promise((ok, no) => {
+  if (!navigator.geolocation) return no({ code: 2 });
+  let best = null; const done = () => { navigator.geolocation.clearWatch(id); clearTimeout(timer); best ? ok(best) : no({ code: 3 }); };
+  const timer = setTimeout(done, 15000);
+  const id = navigator.geolocation.watchPosition((g) => { if (!best || g.coords.accuracy < best.coords.accuracy) best = g; if (best.coords.accuracy < 30) done(); }, (e) => { if (e.code === 1) { clearTimeout(timer); navigator.geolocation.clearWatch(id); no(e); } }, { enableHighAccuracy: true, maximumAge: 0 });
+});
+const asPlace = (g) => ({ name: 'My location', lat: g.coords.latitude, lon: g.coords.longitude, alt: g.coords.altitude || 0, acc: g.coords.accuracy });
+async function search(q) {
+  const box = $('found'), c = q.match(/^\s*(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)\s*$/);
+  if (c && Math.abs(c[1]) <= 90 && Math.abs(c[2]) <= 180) return choosePlace({ name: q.trim(), lat: +c[1], lon: +c[2], alt: 0 });
+  box.innerHTML = '<p class="soft">Searching…</p>';
+  try {
+    const lang = /[а-я]/i.test(q) ? 'bg' : 'en';
+    const r = (await (await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=${lang}&format=json`)).json()).results || [];
+    S.found = r.map((x) => ({ name: [x.name, x.country].filter(Boolean).join(', '), more: x.admin1 || '', lat: x.latitude, lon: x.longitude, alt: x.elevation || 0 }));
+    box.innerHTML = S.found.map((x, i) => `<button data-do="useFound" data-i="${i}"><span>${esc(x.name)}<small>${esc(x.more)}</small></span><span><small>${verdict(local(eclipse(), x))}</small></span></button>`).join('') || '<p class="soft">Nothing found. Try another spelling, or tap the map.</p>';
+  } catch { box.innerHTML = '<p class="soft">Search needs internet. You can still type coordinates below.</p>'; }
+}
+
+// ---- Settings ----
+const step = (key, min, max, by, text, f) => `<div class="row"><span>${text}</span><span class="step"><button data-do="step" data-key="${key}" data-by="${-by}" data-min="${min}" data-max="${max}" aria-label="Less">−</button><output>${f}</output><button data-do="step" data-key="${key}" data-by="${by}" data-min="${min}" data-max="${max}" aria-label="More">+</button></span></div>`;
+const toggle = (key, a, b) => `<label class="row"><span>${a}<small>${b}</small></span><input type="checkbox" role="switch" data-toggle="${key}" ${S.set[key] ? 'checked' : ''}></label>`;
+const COUNTS = [[0, 'None'], [3, '3 s'], [5, '5 s'], [10, '10 s']];
+const MARK = { c1: 'first contact', c2: 'totality or ring begins', max: 'maximum', c3: 'totality or ring ends', c4: 'last contact' };
+function settings() {
+  const s = S.set, a = S.adj[akey()] || {}, sign = (v) => `${v > 0 ? '+' : ''}${v || 0} s`;
+  $('settings').innerHTML = `<h1>Settings</h1>
+    <h2>Filter</h2>
+    ${step('off', 0, 40, 1, 'Take it off before totality<small>15 s is enough for the diamond ring. Some photographers use 30</small>', `${s.off} s`)}
+    ${step('on', 0, 20, 1, 'Put it back after totality<small>5 s catches the second diamond ring</small>', `${s.on} s`)}
+    <div class="row"><span>Spoken count before “Filter off”</span></div>${choice('offCount', COUNTS)}
+    <div class="row"><span>Spoken count before “Filter on”<small>With 10, you hear “Glasses on” and the count before totality ends</small></span></div>${choice('onCount', COUNTS)}
+    <p class="soft">This is for the lens, with a mirrorless screen or electronic viewfinder. Your eyes need eclipse glasses until totality has begun. With an optical viewfinder, set both to 0.</p>
+    <h2>Voice</h2>
+    ${toggle('photoCues', 'Partial photos', 'Says when to take each one')}${toggle('watchCues', 'Things to notice', 'Shadow bands, falling temperature, planets')}${toggle('beeps', 'Countdown beeps', 'Last five seconds before each contact')}
+    <label class="row"><span>Volume<small>Also raise the phone’s own volume</small></span><input type="range" min="20" max="100" step="10" value="${s.volume}" data-range="volume" style="max-width:150px"></label>
+    <div class="btns"><button data-do="testSound">Test the voice</button></div>
+    <h2>My reminders</h2>
+    <div class="list">${s.own.map((o, i) => `<div class="saved"><button disabled><span>${esc(o.text)}<small>${Math.abs(o.sec)} s ${o.sec < 0 ? 'before' : 'after'} ${MARK[o.from]}</small></span></button><button data-do="dropOwn" data-i="${i}">Remove</button></div>`).join('')}</div>
+    <form id="own"><div class="fields"><label>Text<input id="o-text" maxlength="60" placeholder="Start the video"></label><label>Seconds<input id="o-sec" type="number" min="0" max="7200" inputmode="numeric" value="60"></label>
+    <label>When<select id="o-side"><option value="-1">before</option><option value="1">after</option></select></label><label>Moment<select id="o-from">${Object.entries(MARK).map(([k, v]) => `<option value="${k}" ${k === 'c2' ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div><button type="submit">Add reminder</button></form>
+    <p class="soft">Plays two notes and shows the text on the screen.</p>
+    <h2>Fine tuning</h2>
+    <div class="row"><span>Totality begins<small>For this eclipse and place only</small></span><span class="step"><button data-do="adj" data-k="c2" data-by="-0.5" aria-label="Earlier">−</button><output>${sign(a.c2)}</output><button data-do="adj" data-k="c2" data-by="0.5" aria-label="Later">+</button></span></div>
+    <div class="row"><span>Totality ends</span><span class="step"><button data-do="adj" data-k="c3" data-by="-0.5" aria-label="Earlier">−</button><output>${sign(a.c3)}</output><button data-do="adj" data-k="c3" data-by="0.5" aria-label="Later">+</button></span></div>
+    <p class="soft">Mountains and valleys on the Moon’s edge shift these by up to a few seconds. If you find a limb-corrected time for your spot, enter the difference here.</p>
+    <h2>Phone clock</h2><p id="clock">Every second counts. Check this on the day, with internet.</p><div class="btns"><button data-do="clock">Check the clock</button></div>
+    <h2>Screen</h2>
+    <p>The screen stays on and the phone stays unlocked while this app is open. ${awake() ? 'This is working now.' : 'It starts with your first tap.'}</p>
+    <p class="soft">To stop accidental touches and app switching, turn on Guided Access in Settings, Accessibility, then triple-click the side button in this app. Turn Low Power Mode off.</p>
+    <h2>About</h2>
+    <p>Times come from NASA JPL’s DE421 positions of the Sun and Moon, and are usually right to 1 or 2 seconds. Trust the Sun over the app: if any bright point of it is visible, glasses stay on.</p>
+    <p class="soft">Everything stays on this phone. The internet is used only for the map, place search and cloud forecast, which receive the position you ask about.</p>`;
+}
+async function checkClock() {
+  const el = $('clock'); el.textContent = 'Checking…'; let lo = -Infinity, hi = Infinity;
+  try {
+    for (let i = 0; i < 9; i++) {                          // many samples narrow a one-second stamp down
+      const a = Date.now(), r = await fetch(`manifest.webmanifest?clock=${a}`, { method: 'HEAD', cache: 'no-store' }), b = Date.now(), d = Date.parse(r.headers.get('date'));
+      if (!d) throw 0;
+      lo = Math.max(lo, d - b); hi = Math.min(hi, d + 1000 - a); await new Promise((ok) => setTimeout(ok, 137));
+    }
+    if (lo > hi) [lo, hi] = [hi, lo];
+    const off = (lo + hi) / 2, err = Math.max(0.2, (hi - lo) / 2000);
+    if ($('clock')) $('clock').textContent = Math.abs(off) / 1000 <= Math.max(0.7, err) ? `Your clock is right, within about ${err.toFixed(1)} s.` : `Your clock is ${(Math.abs(off) / 1000).toFixed(1)} s ${off > 0 ? 'slow' : 'fast'}. Turn on Settings, General, Date & Time, Set Automatically.`;
+  } catch { if ($('clock')) $('clock').textContent = 'Could not check. This needs internet.'; }
+}
+
+// ---- sheets ----
+const sheet = (html) => { $('sheet').innerHTML = html; $('sheet').showModal(); $('sheet').scrollTop = 0; };
+let allEclipses = false;
+function pickEclipse() {
+  const rows = upcoming().map((e) => [e, local(e, S.place)]).filter(([, L]) => allEclipses || L.kind !== 'none');
+  sheet(`<h2>Eclipses seen from ${esc(S.place.name)}</h2><div class="list">${rows.map(([e, L]) => `<button data-do="useEclipse" data-id="${e.id}" class="${L.kind === 'none' ? 'faint' : ''}"><span>${day(e.ms)}<small>${TYPE[e.type]} eclipse</small></span><span>${verdict(L)}${L.kind === 'none' ? '' : `<small>${hm(L.best)}</small>`}</span></button>`).join('')}</div>
+    <div class="btns"><button data-do="allEclipses">${allEclipses ? 'Only those seen from here' : 'Show all, worldwide'}</button><button data-do="close">Close</button></div>`);
+}
+function practiceSheet() {
+  const L = S.L, w = bare(L, S.set), at = [['First contact', L.c1 - 15e3]];
+  if (w) at.push(['Filter off', w.from - 40e3], ['End of totality', L.c3 - 35e3]); else at.push([L.c2 ? 'Ring begins' : 'Maximum', (L.c2 || L.max) - 20e3]);
+  at.push(['Last contact', L.c4 - 20e3]);
+  sheet(`<h2>Practice</h2><p>Hear the real thing with your camera in your hands. Start shortly before:</p><div class="btns">${at.map(([n, t], i) => `<button data-do="startPractice" data-t="${t}" class="${(w ? i === 1 : i === 0) ? 'main' : ''}">${n}</button>`).join('')}</div>
+    <p>Or run through the whole eclipse quickly:</p><div class="btns"><button data-do="startPractice" data-t="${L.c1 - 60e3}" data-rate="20">20 times faster</button><button data-do="startPractice" data-t="${L.c1 - 60e3}" data-rate="60">60 times faster</button></div>
+    <p class="soft">At higher speed the beeps are off and some phrases are skipped.</p><button data-do="close">Close</button>`);
+}
+
+// ---- guidance ----
+let last = 0;
+async function startGuide() {
+  S.guiding = true; live();
+  const [ok] = await Promise.all([player.wake(), keepAwake()]);
+  if (!S.guiding) return;
+  if (!Object.keys(player.clips).length) await player.load();
+  recue();
+  if (!ok) note('No sound yet. Tap “Turn sound back on”.'); else if (!S.practice) player.say('test');
+  live();
+  if (!S.practice && Math.abs(S.L.max - Date.now()) < 2 * 864e5) offerHere();
+}
+function stopGuide() { S.guiding = false; player.stop(); live(); }
+function endPractice() { S.practice = null; player.silence(); $('practice').hidden = true; if (S.guiding && !S.wasGuiding) stopGuide(); recue(); }
+// On the day, make sure the plan is for where you really are.
+async function offerHere() {
+  try { const p = asPlace(await locate()), d = km(p, S.place); if (d < 1 || !S.guiding) return; S.here = p; sheet(`<h2>You are ${d < 10 ? d.toFixed(1) : Math.round(d)} km from ${esc(S.place.name)}</h2><p>The times are for that place. Here it is: <b>${verdict(local(eclipse(), p))}</b>.</p><div class="btns"><button class="main" data-do="useHere">Use where I am</button><button data-do="close">Keep ${esc(S.place.name)}</button></div>`); } catch {}
+}
+function tick() {
+  const t = now(), r = S.practice?.rate || 1;
+  if (S.guiding && player.on) {
+    const gap = (t - last) / r, ahead = t + 1500 * r;
+    if (gap > 3000 || gap < -1000) {                       // the phone slept or the clock moved: say where we are, skip the past
+      player.silence();
+      const a = filterAt(S.L, S.set, last).on, b = filterAt(S.L, S.set, t).on;
+      if (a !== b && phaseAt(S.L, t) !== 'before') player.say(b ? 'now_on' : 'now_off');
+      for (const c of S.cues) c.sent = c.t < t;
+    }
+    for (const c of S.cues) if (!c.sent && c.t <= ahead) { c.sent = true; if (c.t > t - 1500 * r) { player.play(c, (c.t - t) / r / 1000); if (c.id === 'own') setTimeout(() => note(c.text), Math.max(0, (c.t - t) / r)); } }
+    last = t;
+  }
+  if (S.practice) {
+    put('p-clock', `${hms(t)}${r > 1 ? `, ${r} times faster` : ''}`);
+    if (t > S.L.c4 + 60e3 * r) { endPractice(); note('Practice finished'); }
+  }
+  paintSky(t);
+  if (S.tab === 'live' && document.visibilityState === 'visible') live();
+}
+
+// ---- actions ----
+async function shareFile(name, type, text) {
+  const file = new File([text], name, { type });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+}
+const ACT = {
+  pickEclipse, allEclipses() { allEclipses = !allEclipses; $('sheet').close(); pickEclipse(); }, close() { $('sheet').close(); },
+  goPlace() { location.hash = 'place'; },
+  useEclipse(b) { $('sheet').close(); if (S.practice) endPractice(); S.id = b.dataset.id; change(); },
+  guide() { if (S.guiding && player.on) { if (S.practice) { S.wasGuiding = false; endPractice(); } else stopGuide(); } else startGuide(); },
+  practice: practiceSheet,
+  startPractice(b) {
+    $('sheet').close(); S.wasGuiding = S.guiding && !S.practice ? true : S.practice ? S.wasGuiding : false;
+    S.practice = { at: +b.dataset.t, since: Date.now(), rate: +(b.dataset.rate || 1) }; $('practice').hidden = false; recue(); scrollTo(0, 0); startGuide();
+  },
+  endPractice() { endPractice(); live(); },
+  async gps(b) {
+    b.disabled = true; b.textContent = 'Finding you…';
+    try { choosePlace(asPlace(await locate())); note('Using your location'); }
+    catch (e) { note(e.code === 1 ? 'Location is blocked. Allow it in Settings, Privacy & Security, Location Services, Safari Websites.' : 'Could not find you. Try again under open sky.'); b.disabled = false; b.textContent = 'Use my location'; }
+  },
+  useHere() { $('sheet').close(); choosePlace(S.here); },
+  useFound(b) { const { more, ...p } = S.found[b.dataset.i]; choosePlace(p); },
+  usePlace(b) { choosePlace({ ...S.places[b.dataset.i] }); scrollTo(0, 0); },
+  dropPlace(b) { S.places.splice(b.dataset.i, 1); save(); const y = scrollY; place(); scrollTo(0, y); },
+  keepPlace() { const p = readCoords(); if (!p) return; S.places = [p, ...S.places.filter((x) => x.name !== p.name)]; choosePlace(p); note('Saved'); },
+  choose(b) { S.set[b.dataset.key] = +b.dataset.v; const y = scrollY; change(); scrollTo(0, y); },
+  step(b) { const d = b.dataset; S.set[d.key] = Math.min(+d.max, Math.max(+d.min, S.set[d.key] + +d.by)); keepScroll(b); },
+  adj(b) { const k = akey(), a = S.adj[k] || {}; a[b.dataset.k] = Math.min(10, Math.max(-10, (a[b.dataset.k] || 0) + +b.dataset.by)); S.adj[k] = a; keepScroll(b); },
+  dropOwn(b) { S.set.own.splice(b.dataset.i, 1); keepScroll(b); },
+  async testSound() { const ok = await player.wake(); if (ok) player.say('test'); else note('No sound. If the app is on the Home Screen, try opening it in Safari.'); },
+  clock: checkClock,
+  ics() { shareFile('eclipse.ics', 'text/calendar', calendar(S.L, S.set, S.place.name, `Solar eclipse (${verdict(S.L)})`)); },
+  async share() {
+    const text = `Solar eclipse, ${day(S.L.max, true)}\n${S.place.name} (${S.place.lat.toFixed(4)}, ${S.place.lon.toFixed(4)}), local time ${offset(S.L.max)}\n\n${S.plan.map((e) => `${hms(e.t)}  ${e.name}`).join('\n')}`;
+    if (navigator.share) { try { await navigator.share({ text }); } catch {} } else { try { await navigator.clipboard.writeText(text); note('Copied'); } catch { note('Could not share'); } }
+  },
+};
+function keepScroll(b) { const y = scrollY, sel = `[data-do="${b.dataset.do}"][data-by="${b.dataset.by}"]${b.dataset.key ? `[data-key="${b.dataset.key}"]` : ''}${b.dataset.k ? `[data-k="${b.dataset.k}"]` : ''}`; change(); scrollTo(0, y); document.querySelector(sel)?.focus({ preventScroll: true }); }
+function readCoords() {
+  const n = (id) => parseFloat($(id).value.replace(',', '.').replace('−', '-')), p = { name: $('c-name').value.trim() || 'My place', lat: n('c-lat'), lon: n('c-lon'), alt: n('c-alt') || 0 };
+  if (!(Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180)) { note('Latitude goes from −90 to 90, longitude from −180 to 180.'); return null; }
+  if (S.place.name === p.name && (Math.abs(S.place.lat - p.lat) > 1e-4 || Math.abs(S.place.lon - p.lon) > 1e-4)) p.name = `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`;
+  return p;
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); if (b) ACT[b.dataset.do]?.(b); });
+document.addEventListener('submit', (e) => {
+  e.preventDefault(); const id = e.target.id;
+  if (id === 'search' && $('q').value.trim()) { search($('q').value); $('q').blur(); }
+  if (id === 'coords') { const p = readCoords(); if (p) choosePlace(p); }
+  if (id === 'own') { const text = $('o-text').value.trim(); if (!text) return note('Write the reminder first.'); S.set.own = [...S.set.own, { text, sec: (Math.abs(+$('o-sec').value) || 0) * +$('o-side').value, from: $('o-from').value }]; const y = scrollY; change(); scrollTo(0, y); }
+});
+document.addEventListener('change', (e) => {
+  const d = e.target.dataset;
+  if (d.toggle) { S.set[d.toggle] = e.target.checked; save(); recompute(); }
+  if (d.set) { const v = +e.target.value; if (v > 0 || d.set === 'ev') S.set[d.set] = v; const y = scrollY; save(); camera(); scrollTo(0, y); }
+  if (d.check) { const i = +d.check; S.done = e.target.checked ? [...S.done, i] : S.done.filter((x) => x !== i); store.set('checks', S.done); }
+});
+document.addEventListener('input', (e) => { if (e.target.dataset.range) { S.set.volume = +e.target.value; player.setVolume(S.set.volume / 100); save(); } });
+$('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) $('sheet').close(); });
+
+const DRAW = { live() { live(); }, plan, camera, place, settings };
+function render() { DRAW[S.tab](); }
+function route() {
+  const t = location.hash.slice(1); S.tab = DRAW[t] ? t : 'live';
+  for (const m of document.querySelectorAll('main')) m.hidden = m.id !== S.tab;
+  for (const a of document.querySelectorAll('#tabs a')) a.hash.slice(1) === S.tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  render(); scrollTo(0, 0);
+}
+addEventListener('hashchange', route);
+player.onstate = () => { if (S.tab === 'live') live(); };
+player.load().then(recue);
+liveShell(); recompute(); route(); tick(); setInterval(tick, 200);
+if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') navigator.serviceWorker?.register('sw.js').catch(() => {});
+navigator.storage?.persist?.().catch(() => {});
+window.__app = { S, now, player };   // for the tests
