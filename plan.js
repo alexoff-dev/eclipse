@@ -57,7 +57,7 @@ export const VOICE = {
 export const DEFAULTS = {
   off: 15, on: 5, offCount: 5, onCount: 10, every: 5, photoCues: true, watchCues: true, beeps: true, volume: 100,
   camCues: true, track: false, contact: 'beads',
-  iso: 100, f: 8, nd: 5, ev: 0, focal: 600, sensor: 36, own: [],
+  iso: 100, f: 8, nd: 5, ev: 0, focal: 400, sensor: 36, own: [],
 };
 
 // Lunar limb or personal correction, seconds. Moves the contact and everything tied to it.

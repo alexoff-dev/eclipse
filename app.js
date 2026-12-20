@@ -19,6 +19,8 @@ const S = {
   id: store.get('eclipse', null), adj: store.get('adjust', {}), done: store.get('checks', []),
   tab: 'live', guiding: false, practice: null, L: null, plan: [], cues: [],
 };
+// Once: the first version assumed a 600 mm lens.
+if (!store.get('lens400', false)) { if (S.set.focal === 600) S.set.focal = 400; store.set('lens400', true); store.set('settings', S.set); }
 const upcoming = () => ECLIPSES.filter((e) => e.ms + 4 * 3600e3 > Date.now());
 const eclipse = () => ECLIPSES.find((e) => e.id === S.id);
 if (!eclipse() || eclipse().ms + 12 * 3600e3 < Date.now()) S.id = (upcoming().find((e) => local(e, S.place).kind === 'total') || upcoming()[0] || ECLIPSES.at(-1)).id;
@@ -231,10 +233,11 @@ function camera() {
     <p><b>Too weak:</b> ordinary ND 8 to ND 1000, and stacking them. They can damage the camera and your eyes.</p>
     <p><b>Stronger or weaker solar filters:</b> ND 1000000 (20 stops) also works, with longer exposures. ND 10000 and OD 3.8 film are only for photos, for people who know they need shorter exposures.</p>
     <p><b>For the lens, not for eyes.</b> Most ND 100000 photo filters are not certified for looking through. Use the camera’s screen or electronic viewfinder, and eclipse glasses marked ISO 12312-2 for your eyes.</p>
-    <p><b>Magnetic is best,</b> because it has to come off in two seconds. With NiSi JetMag Pro, the filter needs a JetMag Pro ring in your lens’s thread size. The ring stays on the lens and only the filter comes off. Practise on the tripod so the pull does not move the camera. The filter can get hot in the Sun.</p>
+    <p><b>Magnetic is best,</b> because it has to come off in two seconds. For the NIKKOR Z 28-400mm (77 mm thread) with NiSi JetMag Pro: the 82 mm ND 100000 filter plus the 77 mm to 82 mm JetMag Pro ring. The ring stays on the lens and only the filter comes off. Practise on the tripod so the pull does not move the camera. The filter can get hot in the Sun.</p>
     <h2>Which ISO?</h2>
     <p><b>ISO ${suggestIso(s, total)} the whole time</b>, for the lens above. Low ISO keeps the most detail between the bright inner and faint outer corona. Raise it to 200 or 400 when long exposures come out blurred without tracking, or through thin cloud. Never use Auto ISO.</p>
-    <h2>Nikon Z6 II setup</h2>
+    <h2>Nikon Z6 II with Z 28-400mm</h2>
+    <p><b>Zoom to 400 mm and stay there.</b> f/8 is the widest aperture at 400 mm, so leave it at f/8. Tape the zoom and focus rings once the focus is set.</p>
     <p><b>Custom Setting d5, Shutter type: Auto</b> (or Mechanical). The electronic front-curtain option stops at 1/2000 s, too slow for Baily’s beads.</p>
     <p><b>Mode M,</b> Auto ISO off, NEF (RAW), white balance Direct sunlight.</p>
     <p><b>Manual focus</b> on the Sun’s edge with the filter on, zoomed in on the screen.</p>
