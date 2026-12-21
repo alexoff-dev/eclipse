@@ -5,7 +5,7 @@ const S = 1000, M = 60 * S;
 // Shutter speeds a camera offers, in third stops.
 const THIRDS = [8000, 6400, 5000, 4000, 3200, 2500, 2000, 1600, 1250, 1000, 800, 640, 500, 400, 320, 250, 200, 160, 125, 100, 80, 60, 50, 40, 30, 25, 20, 15, 13, 10, 8, 6, 5, 4, 3, 2.5, 2, 1.6, 1.3]
   .map((d) => [1 / d, `1/${d}`]).concat([1, 1.3, 1.6, 2, 2.5, 3, 4, 5, 6, 8, 10, 13, 15, 20, 25, 30].map((s) => [s, `${s} s`]));
-export const APERTURES = [2.8, 4, 5, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 16, 22], ISOS = [50, 64, 100, 200, 400, 800, 1600, 3200];
+export const APERTURES = [2.8, 4, 5, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 16, 22], ISOS = [100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200];
 
 // Spoken phrases. tools/build_voice.py turns them into voice/voice.mp3; keep the two in step.
 export const VOICE = {
