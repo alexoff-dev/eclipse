@@ -269,7 +269,7 @@ function camera() {
     ${total ? `<h2>Bracketing in totality</h2>
     <p>The corona varies from eclipse to eclipse, so take three shots at each speed the voice gives: one stop darker, the speed itself, one stop brighter. ISO and aperture stay fixed.</p>
     <ol class="steps"><li>Photo shooting menu, Auto bracketing set: <b>AE bracketing</b>.</li><li>Custom Setting e6, Auto bracketing (mode M): <b>Flash/speed</b>, so only the shutter speed changes.</li><li>Press BKT and turn the dials to <b>3 shots, 1.0 EV</b>.</li><li>In Continuous H, one press of the release takes all three.</li></ol>
-    <p class="soft">For the outer corona, the brighter shot (${exposure('c1', { ...s, ev: s.ev + 1 }).label}) is longer than a fixed tripod allows and may be slightly soft. Turn bracketing off for the diamond ring and Baily’s beads, where speed matters more.</p>` : ''}
+    <p class="soft">${(() => { const g = S.stages.filter((x) => /^c\d/.test(x.id)).at(-1); if (!g) return ''; const b = exposure(g.id, { ...s, ev: s.ev + 1 }); return b.t > limit && !s.track ? `In the ${g.name.toLowerCase()} stage, the brighter shot (${b.label}) is longer than a fixed tripod allows and may be slightly soft. ` : ''; })()} Turn bracketing off for the diamond ring and Baily’s beads, where speed matters more.</p>` : ''}
     <h2>Nikon Z6 II with Z 28-400mm</h2>
     <p><b>Zoom to 400 mm and stay there.</b> f/8 is the widest aperture at 400 mm, so leave it at f/8.</p>
     <p><b>Custom Setting d5, Shutter type: Auto</b> (or Mechanical). The electronic front-curtain option stops at 1/2000 s, too slow for Baily’s beads.</p>
