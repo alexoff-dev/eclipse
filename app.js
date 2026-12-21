@@ -160,12 +160,12 @@ function live() {
   put('l-list', S.plan.filter((e) => e.t > t).slice(0, 5).map(li(t)).join(''));
 }
 // A picture of the camera's frame, to scale, with the Sun where it should be now.
-function frameHelp(t) {
+function frameHelp(t, head = 'Frame it like this now') {
   const s = S.set, tall = s.sensor === 36 ? 24 : s.sensor === 23.5 ? 15.6 : 13, mm = s.focal * Math.PI / 180, p = framing(S.L, t), r = discSize(s.focal) / 2, x = s.sensor / 2 + p.x * mm, y = tall / 2 - p.y * mm, n = (v) => v.toFixed(2);
   if (x < r || y < r || x > s.sensor - r || y > tall - r) return '<p class="soft">Framing for totality: too early. The Sun still has to move closer.</p>';
   const w = (v) => `${(Math.abs(v) / 0.526).toFixed(1)}`;
   return `<div class="framing"><svg viewBox="0 0 ${s.sensor} ${tall}" role="img" aria-label="Camera frame"><rect width="${s.sensor}" height="${tall}" fill="#000"/><path d="M${s.sensor / 2 - 2} ${tall / 2}h4M${s.sensor / 2} ${tall / 2 - 2}v4" stroke="#fff" stroke-width=".25"/><line x1="${n(x)}" y1="${n(y)}" x2="${s.sensor / 2}" y2="${tall / 2}" stroke="#fff" stroke-width=".2" stroke-dasharray=".6 .6"/><circle cx="${n(x)}" cy="${n(y)}" r="${n(r)}" fill="#ffe27a"/></svg>
-    <p><b>Frame it like this now</b><br>${w(p.x)} Sun widths ${p.x < 0 ? 'left' : 'right'}, ${w(p.y)} ${p.y < 0 ? 'below' : 'above'} the middle. It drifts to the middle by itself.</p></div>`;
+    <p><b>${head}</b><br>${w(p.x)} Sun widths ${p.x < 0 ? 'left' : 'right'}, ${w(p.y)} ${p.y < 0 ? 'below' : 'above'} the middle. It drifts to the middle by itself.</p></div>`;
 }
 const NDS = [[5, 'NiSi ND 5.0'], [6, 'ND 6.0'], [4, 'ND 4.0'], [3.8, 'OD 3.8 film']];
 // Settings to have on the camera right now, and the next change.
@@ -257,6 +257,8 @@ function camera() {
     <p><b>Stronger or weaker solar filters:</b> ND 1000000 (20 stops) also works, with longer exposures. ND 10000 and OD 3.8 film are only for photos, for people who know they need shorter exposures.</p>
     <h2>Which ISO?</h2>
     <p><b>ISO ${suggestIso(s, total)} the whole time</b>, for the lens above. It is high enough for sharp photos without tracking, and low enough to keep detail in the bright parts. Go one step higher only through thin cloud. Never use Auto ISO.</p>
+    ${S.L.kind === 'total' && !s.track ? (() => { const ft = stages(S.L, s)[1].t + 7.5e3; return `<h2>Where to put the Sun for totality</h2>
+    <p>At <b>${hms(ft)}</b>, when the voice says “Frame the Sun now”, place the Sun in the camera screen like this. It then drifts to the middle by itself during totality. Live shows the same picture from about 3 minutes before totality.</p>${frameHelp(ft, `At ${hms(ft)}`)}`; })() : ''}
     <h2>How to focus</h2>
     <p><b>When:</b> before first contact, once halfway, and the last time about 9 minutes before totality. After that, do not touch it until the filter is back on. The voice reminds you.</p>
     <p><b>Not when the filter comes off.</b> A flat filter on the front of the lens does not change the focus. What does change it is cooling air, zooming, or touching the ring while you pull the filter off.</p>
@@ -403,6 +405,7 @@ function practiceSheet() {
   const L = S.L, w = bare(L, S.set), at = [['First contact', L.c1 - 15e3]];
   if (w) at.push(['Filter off', w.from - 40e3], ['End of totality', L.c3 - 35e3]); else at.push([L.c2 ? 'Ring begins' : 'Maximum', (L.c2 || L.max) - 20e3]);
   if (L.c2) at.splice(1, 0, ['Last refocus', L.c2 - 9 * 60e3 - 10e3]);
+  if (w && !S.set.track) at.splice(2, 0, ['Framing', stages(L, S.set)[1].t - 5e3]);
   at.push(['Last contact', L.c4 - 20e3]);
   sheet(`<h2>Practice</h2><p>Hear the real thing with your camera in your hands. Start shortly before:</p><div class="btns">${at.map(([n, t], i) => `<button data-do="startPractice" data-t="${t}" class="${n === (w ? 'Filter off' : at[0][0]) ? 'main' : ''}">${n}</button>`).join('')}</div>
     <p>Or run through the whole eclipse quickly:</p><div class="btns"><button data-do="startPractice" data-t="${L.c1 - 60e3}" data-rate="20">20 times faster</button><button data-do="startPractice" data-t="${L.c1 - 60e3}" data-rate="60">60 times faster</button></div>
