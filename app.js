@@ -102,14 +102,14 @@ function liveShell() {
     <div class="pick"><button data-do="pickEclipse"><b id="l-date"></b><small id="l-kind"></small></button><button data-do="goPlace"><b id="l-place"></b><small id="l-zone"></small></button></div>
     <div class="stage"><div id="l-sun"></div><p id="l-cap"></p></div>
     <div id="filter"><b></b><span></span></div>
+    <div class="next"><div id="l-next"></div><b id="l-count"></b></div>
     <div id="focus"></div>
-    <div id="cam" class="cam"><small id="cam-t"></small><div class="shut"><b id="cam-s"></b><small id="cam-n"></small></div>
+    <div id="cam" class="cam"><small id="cam-t"></small><div class="shut"><b id="cam-s"></b><small id="cam-n"></small></div><p class="how" id="cam-h"></p>
       <div class="knobs"><label>Filter<select id="k-nd" data-live="nd">${NDS.map(([v, n]) => `<option value="${v}">${n}</option>`).join('')}</select></label>
       <label>Aperture<select id="k-f" data-live="f">${APERTURES.map((v) => `<option value="${v}">f/${v}</option>`).join('')}</select></label>
       <label>ISO<select id="k-iso" data-live="iso">${ISOS.map((v) => `<option value="${v}">${v}</option>`).join('')}</select></label></div><div id="cam-i"></div></div>
     <div id="frame"></div>
     <p class="eyes" id="l-eyes"></p>
-    <div class="next"><div id="l-next"></div><b id="l-count"></b></div>
     <div class="facts" id="l-facts"></div>
     <div id="l-warn"></div>
     <div class="guide"><button class="main" data-do="guide" id="l-guide"></button><button data-do="practice" id="l-prac">Practice</button></div>
@@ -175,6 +175,7 @@ function camStrip(t) {
   $('cam').classList.toggle('fresh', fresh);
   put('cam-t', `${fresh ? 'Change now: ' : 'Camera: '}${s.name}`);
   put('cam-s', s.shutter); $('cam-s').className = fresh && s.changed.includes('shutter') ? 'new' : '';
+  put('cam-h', howText(s, t));
   put('cam-n', next ? `Next change in ${left(next.t - t)}<br>${VALUES.filter(([k]) => next.changed.includes(k)).map(([, f]) => f(next)).join(', ')}` : 'No more changes');
   for (const [id, v, k] of [['k-nd', S.set.nd], ['k-f', s.f, 'f'], ['k-iso', s.iso, 'iso']]) {
     const el = $(id); if (document.activeElement !== el && el.value !== String(v)) el.value = v;
@@ -182,6 +183,15 @@ function camStrip(t) {
   }
   const best = suggestIso(S.set, S.L.kind === 'total'), bad = S.stages.map((g) => exposure(g.id, S.set).note).find(Boolean);
   put('cam-i', bad ? `<small>${bad === 'too bright' ? 'Baily’s beads would need more than 1/8000. Use a lower ISO or a higher f-number, such as f/8.' : 'Too dark for a 30 s exposure. Use a lower f-number or a higher ISO.'}</small>${best < s.iso ? `<button data-do="bestIso">Use ISO ${best}, recommended</button>` : ''}` : best === s.iso ? '' : `<button data-do="bestIso">Use ISO ${best}, recommended</button>`);
+}
+// What to do with the release button right now.
+function howText(s, t) {
+  const L = S.L, b = (x) => `<b>${x}</b>`;
+  if (s.how === 'single') return `${b('Single shot')} at each partial photo time. Bracketing off.`;
+  if (s.how === 'bracket') return `${b('Bracketing')}: 3 shots, 1 EV. Press once, check, repeat.`;
+  const end = t > L.max, edge = end ? L.c3 : L.c2;
+  if (Math.abs(t - edge) <= 6e3) return `${b('Burst now!')} Hold the release. Bracketing off.`;
+  return `${b('Burst')} on the 5 beeps ${end ? 'before totality ends' : 'before totality'}. Single shots until then. Bracketing off.`;
 }
 function dial(key, v) { S.set[key] = v; save(); recompute(); live(); }
 const li = (t) => (e) => `<li class="${e.id === 'on' ? 'f' : e.id === 'off' ? 'f off' : ''} ${e.up ? '' : 'down'} ${e.t < t ? 'past' : ''}"><time>${hms(e.t)}</time><span>${e.name}${e.note ? `<br><span class="soft">${e.note}</span>` : ''}</span><span class="soft">${e.up ? `${pc(e.cover)}<br>${Math.round(e.alt)}° ${wind(e.az)}` : 'Sun is down'}</span></li>`;
@@ -196,7 +206,7 @@ function plan() {
     <ol class="times">${S.plan.map(li(now())).join('')}</ol>
     <p class="soft">Right column: how much of the Sun is covered, its height and direction.</p>
     <h2>Camera changes</h2>
-    <table class="changes">${S.stages.filter((s) => s.changed.length).map((s) => `<tr><td><b>${hms(s.t)}</b></td><td>${s.name}<small>${VALUES.filter(([k]) => !s.changed.includes(k)).map(([, f]) => f(s)).join(', ')}${s.changed.length < 3 ? ' stays' : ''}</small></td><td>${VALUES.filter(([k]) => s.changed.includes(k)).map(([, f]) => f(s)).join('<br>')}</td></tr>`).join('')}</table>
+    <table class="changes">${S.stages.filter((s) => s.changed.length).map((s) => `<tr><td><b>${hms(s.t)}</b></td><td>${s.name}<small>${{ single: 'Single shots', burst: 'Burst, bracketing off', bracket: 'Bracketing, 3 shots' }[s.how]}. ${VALUES.filter(([k]) => !s.changed.includes(k)).map(([, f]) => f(s)).join(', ')}${s.changed.length < 3 ? ' stays' : ''}</small></td><td>${VALUES.filter(([k]) => s.changed.includes(k)).map(([, f]) => f(s)).join('<br>')}</td></tr>`).join('')}</table>
     <p class="soft">${L.kind === 'total' ? 'The times are when the voice tells you. Only the speed changes; filter, aperture and ISO stay the same.' : 'One setting works from start to end. Change it under Camera.'}</p>
     <h2>Focus</h2>
     <table class="changes two">${focusSteps(L).map((s) => `<tr><td><b>${hms(s.t)}</b></td><td>${s.name}<small>${s.note}</small></td></tr>`).join('')}</table>

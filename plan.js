@@ -52,6 +52,7 @@ export const VOICE = {
   frame: 'Frame the Sun now, as the screen shows.',
   k_partial: 'Camera, for the partial phases.', k_contact: 'Camera, for the diamond ring.',
   k_prom: 'Camera, for prominences.', k_inner: 'Camera, for the inner corona.', k_mid: 'Camera, for the middle corona.', k_outer: 'Camera, for the outer corona.',
+  how_single: 'Single shots.', how_burst: 'Burst mode. Bracketing off.', how_bracket: 'Bracketing on. Three shots.',
   set_s: 'Shutter speed,', set_f: 'Aperture,', set_i: 'I S O,',
   ...Object.fromEntries(THIRDS.map(([, n]) => ['s:' + n, n.startsWith('1/') ? `one over ${n.slice(2).replace('.', ' point ')}.` : `${n.replace(' s', '').replace('.', ' point ')} ${n === '1 s' ? 'second' : 'seconds'}.`])),
   ...Object.fromEntries(APERTURES.map((f) => ['f:' + f, `F ${String(f).replace('.', ' point ')}.`])),
@@ -140,13 +141,16 @@ export function focusSteps(L) {
   return out.map((s) => ({ end: s.t + 3 * M, ...s })).filter((s) => up(L, s.t));
 }
 
+// How to press the release in each stage: partial photos one at a time, burst around second and third contact, bracketing in the corona.
+const HOW = { partial: 'single', beads: 'burst', chromo: 'burst', diamond: 'burst' };
+
 // Which camera settings to use when. Each stage starts early enough to turn the dials.
 // Filter, aperture and ISO stay the same all the time; only the shutter speed changes.
 const CORONA = [['prom', 'Prominences', 'k_prom'], ['c01', 'Inner corona', 'k_inner'], ['c02', 'Inner corona', 'k_inner'], ['c05', 'Middle corona', 'k_mid'], ['c1', 'Middle corona', 'k_mid'], ['c2', 'Outer corona', 'k_outer'], ['c4', 'Outer corona', 'k_outer'], ['c8', 'Outer corona', 'k_outer']];
 export function stages(L, set) {
   if (L.kind === 'none') return [];
   const out = [], w = bare(L, set), add = (t, id, name, clip) => {
-    const s = { t, id, name, clip, shutter: exposure(id, set).label, f: set.f, iso: set.iso }, p = out.at(-1);
+    const s = { t, id, name, clip, shutter: exposure(id, set).label, f: set.f, iso: set.iso, how: HOW[id] || 'bracket' }, p = out.at(-1);
     s.changed = !p ? ['shutter', 'f', 'iso'] : ['shutter', 'f', 'iso'].filter((k) => s[k] !== p[k]);
     out.push(s);
   };
@@ -165,7 +169,7 @@ export function stages(L, set) {
   return out;
 }
 export const stageAt = (list, t) => list.filter((s) => s.t <= t).at(-1) || list[0];
-const spoken = (s) => [s.clip, ...s.changed.flatMap((k) => (k === 'shutter' ? ['set_s', 's:' + s.shutter] : k === 'f' ? ['set_f', 'f:' + s.f] : ['set_i', 'i:' + s.iso]))];
+const spoken = (s, p) => [s.clip, ...(!p || p.how !== s.how ? ['how_' + s.how] : []), ...s.changed.flatMap((k) => (k === 'shutter' ? ['set_s', 's:' + s.shutter] : k === 'f' ? ['set_f', 'f:' + s.f] : ['set_i', 'i:' + s.iso]))];
 export const clipsOf = (c) => c.parts || [c.id];
 export const PAUSE = 0.06;
 
@@ -197,7 +201,7 @@ export function cues(L, set, lengths = {}, rate = 1) {
     say('c3_annular', L.c3 + 400, 10);
   } else say('max', L.max + 400, 8);
   say('c4_1', L.c4 - M, 4); say('c4', L.c4 + 400, 8);
-  if (set.camCues) for (const s of stages(L, set)) if (s.changed.length) list.push({ id: 'cam', t: s.t, rank: 9, parts: spoken(s) });
+  if (set.camCues) { const st = stages(L, set); st.forEach((s, i) => { if (s.changed.length) list.push({ id: 'cam', t: s.t, rank: 9, parts: spoken(s, st[i - 1]) }); }); }
   if (set.focusCues) for (const s of focusSteps(L)) if (s.clip) say(s.clip, s.t, s.clip === 'refocus' ? 8 : 4);
   if (w && !set.track) say('frame', stages(L, set)[1].t + 7.5 * S, 8);
   if (set.photoCues) for (const t of frames(L, set)) say('photo', t, 3);
