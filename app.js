@@ -22,6 +22,8 @@ const S = {
 // Once: the first version assumed a 600 mm lens.
 if (!store.get('lens400', false)) { if (S.set.focal === 600) S.set.focal = 400; store.set('lens400', true); }
 if (!store.get('noTracking', false)) { if (S.set.iso === 100) S.set.iso = 200; store.set('noTracking', true); store.set('settings', S.set); }
+if (S.set.track && (!S.set.mount || S.set.mount === 'tripod')) S.set.mount = 'other';
+if (S.set.mount !== 'tripod') S.set.track = true;
 const upcoming = () => ECLIPSES.filter((e) => e.ms + 4 * 3600e3 > Date.now());
 const eclipse = () => ECLIPSES.find((e) => e.id === S.id);
 if (!eclipse() || eclipse().ms + 12 * 3600e3 < Date.now()) S.id = (upcoming().find((e) => local(e, S.place).kind === 'total') || upcoming()[0] || ECLIPSES.at(-1)).id;
@@ -238,7 +240,15 @@ async function clouds() {
 const choice = (key, opts) => `<div class="btns" role="group">${opts.map(([v, n]) => `<button data-do="choose" data-key="${key}" data-v="${v}" aria-pressed="${S.set[key] === v}">${n}</button>`).join('')}</div>`;
 
 // ---- Camera ----
-const CHECKS = ['NiSi 82 mm solar filter and the 77 mm ring, on the lens and shake-tested', 'Solar filter checked against a lamp for scratches', 'Eclipse glasses, ISO 12312-2', 'Manual exposure, raw files, fixed ISO and white balance', 'Manual focus on the Sun’s edge or a sunspot, rings taped', 'Save focus position set to On in the Setup menu', 'Flash and focus lamp off', 'Long-exposure noise reduction off', 'Image stabilisation off on a tripod', 'Bracketing and burst set up and tried', 'Full battery, empty card, remote release', 'Camera clock set to the phone’s', 'Phone on a power bank, shaded from the Sun: the screen stays on for hours', 'Filter for the finderscope or guide scope too', 'One full practice run with this app'];
+const MOUNTS = [['tripod', 'Fixed tripod'], ['sgp', 'iOptron SkyGuider Pro'], ['other', 'Other tracking mount']];
+// Setup for the iOptron SkyGuider Pro in daylight, for the chosen place.
+function sgpHelp() {
+  const lat = S.place.lat, north = lat >= 0, pole = north ? 'north' : 'south';
+  return `<p>Track at the <b>Solar</b> rate. Your camera and lens weigh about 1.4 kg, well within its 5 kg.</p>
+    <ol class="steps"><li>Charge it at home. A full charge lasts up to 20 hours.</li><li>Speed dial: <b>☉ Solar</b>. Hemisphere switch: <b>${north ? 'N' : 'S'}</b>.</li><li>Set the latitude scale on the base to <b>${Math.abs(lat).toFixed(0)}°</b>, the latitude of ${esc(S.place.name)}.</li><li>Point the mount’s axis to true ${pole}. Polaris cannot be seen in daylight: use the iPhone Compass with Settings, Compass, Use True North on, and keep it away from metal.</li><li>Balance the camera with the counterweight, so the axis does not strain.</li><li>Filter on. Centre the Sun with the ball head, then switch tracking on.</li><li>Check after 5 minutes. If the Sun has moved, nudge the base’s azimuth and latitude knobs (not the ball head) to bring it back, and check again.</li></ol>
+    <p class="soft">An alignment within a few degrees is enough: at 400 mm it keeps a 2 s exposure sharp and the Sun near the middle through totality. Try it at home on any sunny day. Hold the lens when you pull the filter off, so the head does not twist.</p>`;
+}
+const CHECKS = ['NiSi 82 mm solar filter and the 77 mm ring, on the lens and shake-tested', 'Solar filter checked against a lamp for scratches', 'Eclipse glasses, ISO 12312-2', 'Manual exposure, raw files, fixed ISO and white balance', 'Manual focus on the Sun’s edge or a sunspot, rings taped', 'Save focus position set to On in the Setup menu', 'Flash and focus lamp off', 'Long-exposure noise reduction off', 'Image stabilisation off on a tripod', 'Bracketing and burst set up and tried', 'Full battery, empty card, remote release', 'Camera clock set to the phone’s', 'Tracker charged, on Solar rate, polar aligned and balanced (if used)', 'Phone on a power bank, shaded from the Sun: the screen stays on for hours', 'Filter for the finderscope or guide scope too', 'One full practice run with this app'];
 const secs = (label) => (label.startsWith('1/') ? 1 / label.slice(2) : parseFloat(label));
 function camera() {
   const s = S.set, L = S.L, alt = L.kind === 'none' ? 90 : sky(L.e, L.o, L.best).alt, dim = dimming(alt), limit = driftLimit(s.focal), size = discSize(s.focal), total = L.kind === 'total';
@@ -250,12 +260,14 @@ function camera() {
     <p>Keep the same filter, aperture and ISO the whole time. Only the shutter speed changes.</p>
     <div class="fields"><label>Solar filter${sel('nd', NDS.map((x) => x[0]), (v) => NDS.find((x) => x[0] === v)[1])}</label><label>Aperture${sel('f', APERTURES, (v) => 'f/' + v)}</label><label>ISO${sel('iso', ISOS)}</label><label>Focal length, mm<input type="number" inputmode="numeric" min="10" max="5000" data-set="focal" value="${s.focal}"></label>
     <label>Sensor${sel('sensor', [36, 23.5, 17.3], (v) => ({ 36: 'Full frame (Z6 II)', 23.5: 'APS-C', 17.3: 'Micro 4/3' }[v]))}</label><label>Correction${sel('ev', [-2, -1, 0, 1, 2, 3, 4], (v) => (v > 0 ? `+${v} stops` : v === 0 ? 'None' : `${v} stops`))}</label></div>
-    ${total ? `<label class="row"><span>Tracking mount<small>Leave off for a fixed tripod. On adds long exposures for the outer corona</small></span><input type="checkbox" role="switch" data-toggle="track" ${s.track ? 'checked' : ''}></label>
+    <h2>Mount</h2><div class="fields"><label>Camera sits on<select data-text="mount">${MOUNTS.map(([v, n]) => `<option value="${v}" ${s.mount === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>
+    ${s.mount === 'sgp' ? sgpHelp() : ''}
+    ${total ? `
     <div class="fields"><label>At the diamond ring, set the speed for<select data-text="contact">${[['beads', 'Baily’s beads (fast)'], ['chromo', 'Chromosphere'], ['diamond', 'Diamond ring glow (slow)']].map(([v, n]) => `<option value="${v}" ${s.contact === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div>` : ''}
     <table>${rows.map(([id, name, , tip]) => { const x = exposure(id, s), long = x.t > limit && !s.track; return `<tr><td>${name}<small>${id === 'partial' ? 'Filter on' : `Filter off${tip ? '. ' + tip : ''}`}</small></td><td>${x.label}${x.note ? `<small>${x.note}</small>` : long ? '<small>needs tracking</small>' : ''}</td></tr>`; }).join('')}</table>
     <p class="soft">${dim > 0.4 ? `The Sun is only ${Math.round(alt)}° high, so clear air dims it by about ${dim.toFixed(1)} stops. Add that in Correction. ` : ''}Starting points from NASA’s exposure guide. A thin crescent just before totality is dimmer at the edge: one extra shot a stop brighter is worth it. Bracket around them, and test the partial exposure through your filter on any clear day.</p>
     <p>At ${s.focal} mm the Sun is ${size.toFixed(1)} mm wide on the sensor, ${Math.round(size / short * 100)}% of the frame height.${size * 4 > short && total ? ' The outer corona will not fit in the frame.' : ''} On a fixed tripod, use ${limit >= 1 ? `${Math.floor(limit)} s` : `1/${Math.ceil(1 / limit)} s`} or faster.</p>
-    <p>${s.track ? '' : `<b>No tracking needed.</b> Every speed in the plan is short enough. The Sun still drifts through the frame, about its own width every 2 minutes, so centre it again before each partial photo. Before totality, Live shows where to place the Sun so it crosses the middle by itself.`}</p>
+    <p>${s.track ? `<b>Tracking:</b> the Sun stays in the middle of the frame, and the plan adds longer exposures for the outer corona.` : `<b>No tracking needed.</b> Every speed in the plan is short enough. The Sun still drifts through the frame, about its own width every 2 minutes, so centre it again before each partial photo. Before totality, Live shows where to place the Sun so it crosses the middle by itself.`}</p>
     <h2>Your filter: NiSi JetMag Pro Solar</h2>
     <p><b>ND 100000</b>, shown in the app as ND 5.0 (16.6 stops), with UV and infrared cut, 82 mm magnetic. On the Z 28-400mm it goes on the <b>77 mm to 82 mm JetMag Pro ring</b>.</p>
     <ol class="steps"><li>At home, screw the ring onto the lens and leave it there.</li><li>Hold the filter up to a bright lamp, never the Sun. If you see a scratch or a point of light, do not use it.</li><li>Click it on before you point the camera at the Sun.</li><li>Tilt and gently shake the camera. Some buyers found the ring loose, so check this on the first day, and look at the filter before each partial photo.</li><li>On “Filter off”, hold the lens with one hand and pull the filter straight off with the other. It can be hot. Put it in an open pouch within reach.</li><li>On “Filter on”, click it back and check that it sits flat all around.</li></ol>
@@ -523,7 +535,7 @@ document.addEventListener('change', (e) => {
   const d = e.target.dataset;
   if (d.toggle) { S.set[d.toggle] = e.target.checked; save(); recompute(); if (S.tab === 'camera') { const y = scrollY; camera(); scrollTo(0, y); } }
   if (d.live) { e.target.blur(); dial(d.live, +e.target.value); }
-  if (d.text) { S.set[d.text] = e.target.value; const y = scrollY; save(); recompute(); camera(); scrollTo(0, y); }
+  if (d.text) { S.set[d.text] = e.target.value; if (d.text === 'mount') S.set.track = e.target.value !== 'tripod'; const y = scrollY; save(); recompute(); camera(); scrollTo(0, y); }
   if (d.set) { const v = +e.target.value; if (v > 0 || d.set === 'ev') S.set[d.set] = v; const y = scrollY; save(); recompute(); camera(); scrollTo(0, y); }
   if (d.check) { const i = +d.check; S.done = e.target.checked ? [...S.done, i] : S.done.filter((x) => x !== i); store.set('checks', S.done); }
 });

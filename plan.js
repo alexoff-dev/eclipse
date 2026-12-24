@@ -61,7 +61,7 @@ export const VOICE = {
 
 export const DEFAULTS = {
   off: 15, on: 5, offCount: 5, onCount: 10, every: 5, photoCues: true, watchCues: true, beeps: true, volume: 100,
-  camCues: true, focusCues: true, track: false, contact: 'beads',
+  camCues: true, focusCues: true, track: false, mount: 'tripod', contact: 'beads',
   iso: 200, f: 8, nd: 5, ev: 0, focal: 400, sensor: 36, own: [],
 };
 
@@ -146,7 +146,7 @@ const HOW = { partial: 'single', beads: 'burst', chromo: 'burst', diamond: 'burs
 
 // Which camera settings to use when. Each stage starts early enough to turn the dials.
 // Filter, aperture and ISO stay the same all the time; only the shutter speed changes.
-const CORONA = [['prom', 'Prominences', 'k_prom'], ['c01', 'Inner corona', 'k_inner'], ['c02', 'Inner corona', 'k_inner'], ['c05', 'Middle corona', 'k_mid'], ['c1', 'Middle corona', 'k_mid'], ['c2', 'Outer corona', 'k_outer'], ['c4', 'Outer corona', 'k_outer'], ['c8', 'Outer corona', 'k_outer']];
+const CORONA = [['prom', 'Prominences', 'k_prom'], ['c01', 'Inner corona', 'k_inner'], ['c02', 'Inner corona', 'k_inner'], ['c05', 'Middle corona', 'k_mid'], ['c1', 'Middle corona', 'k_mid'], ['c2', 'Outer corona', 'k_outer'], ['c4', 'Outer corona', 'k_outer'], ['c8', 'Outer streamers', 'k_outer']];
 export function stages(L, set) {
   if (L.kind === 'none') return [];
   const out = [], w = bare(L, set), add = (t, id, name, clip) => {
