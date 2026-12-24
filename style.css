@@ -141,3 +141,8 @@ dialog h2 { margin-top: 14px; }
   .cam { padding: 6px 12px 7px; } .shut b { font-size: 40px; } .knobs select { min-height: 40px; } .how { font-size: 16px; }
   .eyes { margin: 6px 2px; font-size: 16px; } .facts { font-size: 15px; }
 }
+
+#cam-t { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+#cam-t span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mount { flex: none; font-size: 14px; font-weight: 700; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); }
+.mount.on { background: #2f9e5b; border-color: #2f9e5b; color: #fff; }

@@ -175,7 +175,7 @@ const VALUES = [['shutter', (s) => s.shutter], ['f', (s) => `f/${s.f}`], ['iso',
 function camStrip(t) {
   const s = stageAt(S.stages, t), fresh = t >= s.t && t - s.t < 12e3, next = S.stages.find((x) => x.t > t && x.changed.length && x !== s);
   $('cam').classList.toggle('fresh', fresh);
-  put('cam-t', `${fresh ? 'Change now: ' : 'Camera: '}${s.name}`);
+  put('cam-t', `<span>${fresh ? 'Change now: ' : 'Camera: '}${s.name}</span><span class="mount ${S.set.track ? 'on' : ''}">${S.set.mount === 'sgp' ? 'SkyGuider · Solar' : S.set.track ? 'Tracking' : 'Fixed tripod'}</span>`);
   put('cam-s', s.shutter); $('cam-s').className = fresh && s.changed.includes('shutter') ? 'new' : '';
   put('cam-h', howText(s, t));
   put('cam-n', next ? `Next change in ${left(next.t - t)}<br>${VALUES.filter(([k]) => next.changed.includes(k)).map(([, f]) => f(next)).join(', ')}` : 'No more changes');
